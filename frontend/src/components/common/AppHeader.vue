@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useExpensesStore } from '@/stores/expenses'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 
 const authStore = useAuthStore()
 const expensesStore = useExpensesStore()
 const router = useRouter()
+const route = useRoute()
 
 const isOnline = ref(navigator.onLine)
 const showMoreMenu = ref(false)
+const moreMenuRef = ref<HTMLElement | null>(null)
+
+const moreRoutes = ['/budget', '/monthly-budget', '/manage-menus', '/orders', '/profile']
+const isMoreRouteActive = computed(() =>
+  moreRoutes.some((prefix) => route.path.startsWith(prefix))
+)
 
 function updateOnlineStatus() {
   isOnline.value = navigator.onLine
@@ -18,15 +25,40 @@ function updateOnlineStatus() {
   }
 }
 
+function handleDocumentClick(event: MouseEvent) {
+  if (!showMoreMenu.value) return
+  const target = event.target as Node | null
+  if (moreMenuRef.value && target && !moreMenuRef.value.contains(target)) {
+    showMoreMenu.value = false
+  }
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && showMoreMenu.value) {
+    showMoreMenu.value = false
+  }
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    showMoreMenu.value = false
+  }
+)
+
 onMounted(() => {
   window.addEventListener('online', updateOnlineStatus)
   window.addEventListener('offline', updateOnlineStatus)
+  document.addEventListener('click', handleDocumentClick)
+  document.addEventListener('keydown', handleKeydown)
   expensesStore.refreshOfflineQueueCount()
 })
 
 onUnmounted(() => {
   window.removeEventListener('online', updateOnlineStatus)
   window.removeEventListener('offline', updateOnlineStatus)
+  document.removeEventListener('click', handleDocumentClick)
+  document.removeEventListener('keydown', handleKeydown)
 })
 
 function logout() {
@@ -44,7 +76,7 @@ function handleSync() {
   <header class="app-header">
     <div class="header-container">
       <router-link to="/" class="logo-link">
-        <div class="logo-icon">🍱</div>
+        <div class="logo-icon" aria-hidden="true">🍱</div>
         <div class="logo-text">
           <span class="logo-title">LunchTrack</span>
           <span class="logo-tagline">เพื่อนคู่ใจมื้อเที่ยง</span>
@@ -53,115 +85,158 @@ function handleSync() {
 
       <div class="header-right">
         <!-- Offline / Sync Status Badge -->
-        <div v-if="!isOnline" class="offline-badge" title="ออฟไลน์อยู่ ข้อมูลจะบันทึกในเครื่อง">
+        <div
+          v-if="!isOnline"
+          class="status-badge status-badge--offline"
+          title="ออฟไลน์อยู่ ข้อมูลจะบันทึกในเครื่อง"
+        >
           <span class="offline-dot"></span>
-          <span class="offline-text">ออฟไลน์</span>
+          <span>ออฟไลน์</span>
         </div>
-        <div v-else-if="expensesStore.offlineQueueCount > 0" class="sync-badge" @click="handleSync" title="แตะเพื่อซิงค์ข้อมูล">
+        <button
+          v-else-if="expensesStore.offlineQueueCount > 0"
+          type="button"
+          class="status-badge status-badge--sync"
+          @click="handleSync"
+          title="แตะเพื่อซิงค์ข้อมูล"
+        >
           <i class="pi pi-sync pi-spin"></i>
           <span>รอซิงค์ ({{ expensesStore.offlineQueueCount }})</span>
-        </div>
+        </button>
 
         <!-- Desktop Navigation -->
-        <nav v-if="authStore.isAuthenticated" class="desktop-nav">
-          <router-link to="/" class="nav-item">วันนี้</router-link>
-          <router-link to="/expenses/add" class="nav-item">บันทึก</router-link>
-          <router-link to="/what-to-eat" class="nav-item highlight-nav">
-            <i class="pi pi-sparkles"></i>
-            กินอะไรดี?
+        <nav v-if="authStore.isAuthenticated" class="desktop-nav" aria-label="เมนูหลัก">
+          <router-link to="/" exact-active-class="is-active" class="nav-item">
+            วันนี้
           </router-link>
-          <router-link to="/history" class="nav-item">ประวัติ</router-link>
-          <router-link to="/analytics" class="nav-item">สถิติ</router-link>
-          
+          <router-link to="/expenses/add" active-class="is-active" class="nav-item">
+            บันทึก
+          </router-link>
+          <router-link to="/what-to-eat" active-class="is-active" class="nav-item highlight-nav">
+            <i class="pi pi-sparkles"></i>
+            <span>กินอะไรดี?</span>
+          </router-link>
+          <router-link to="/history" active-class="is-active" class="nav-item">
+            ประวัติ
+          </router-link>
+          <router-link to="/analytics" active-class="is-active" class="nav-item">
+            สถิติ
+          </router-link>
+
           <!-- More dropdown trigger -->
-          <div class="more-menu-wrapper">
-            <button 
-              type="button" 
+          <div ref="moreMenuRef" class="more-menu-wrapper">
+            <button
+              type="button"
               class="more-trigger-btn"
-              @click="showMoreMenu = !showMoreMenu"
+              :class="{ 'is-active': isMoreRouteActive || showMoreMenu }"
+              @click.stop="showMoreMenu = !showMoreMenu"
+              :aria-expanded="showMoreMenu"
+              aria-haspopup="true"
               aria-label="เมนูเพิ่มเติม"
             >
               <span>เมนูอื่น</span>
-              <i class="pi pi-angle-down"></i>
+              <i class="pi pi-angle-down" :class="{ 'rotate-180': showMoreMenu }"></i>
             </button>
 
             <!-- Dropdown popover -->
-            <div v-if="showMoreMenu" class="dropdown-menu" @click="showMoreMenu = false">
-              <router-link to="/budget" class="dropdown-item">
-                <i class="pi pi-wallet"></i>
-                ตั้งงบรายวัน
-              </router-link>
-              <router-link to="/monthly-budget" class="dropdown-item">
-                <i class="pi pi-calendar"></i>
-                งบประมาณรายเดือน
-              </router-link>
-              <router-link to="/manage-menus" class="dropdown-item">
-                <i class="pi pi-list"></i>
-                จัดการร้านและเมนู
-              </router-link>
-              <router-link to="/orders" class="dropdown-item">
-                <i class="pi pi-shopping-bag"></i>
-                สั่งอาหารออนไลน์
-              </router-link>
-              <router-link to="/profile" class="dropdown-item">
-                <i class="pi pi-user"></i>
-                โปรไฟล์นักเรียน
-              </router-link>
-              <div class="dropdown-divider"></div>
-              <button class="dropdown-item text-danger" @click="logout">
-                <i class="pi pi-sign-out"></i>
-                ออกจากระบบ
-              </button>
-            </div>
+            <Transition name="dropdown-pop">
+              <div v-if="showMoreMenu" class="dropdown-menu" role="menu">
+                <div v-if="authStore.user?.username" class="dropdown-user">
+                  <i class="pi pi-user"></i>
+                  <span>{{ authStore.user.username }}</span>
+                </div>
+                <router-link to="/budget" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
+                  <i class="pi pi-wallet"></i>
+                  <span>ตั้งงบรายวัน</span>
+                </router-link>
+                <router-link to="/monthly-budget" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
+                  <i class="pi pi-calendar"></i>
+                  <span>งบประมาณรายเดือน</span>
+                </router-link>
+                <router-link to="/manage-menus" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
+                  <i class="pi pi-list"></i>
+                  <span>จัดการร้านและเมนู</span>
+                </router-link>
+                <router-link to="/orders" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
+                  <i class="pi pi-shopping-bag"></i>
+                  <span>สั่งอาหารออนไลน์</span>
+                </router-link>
+                <router-link to="/profile" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
+                  <i class="pi pi-id-card"></i>
+                  <span>โปรไฟล์นักเรียน</span>
+                </router-link>
+                <div class="dropdown-divider"></div>
+                <button type="button" class="dropdown-item text-danger" @click="logout">
+                  <i class="pi pi-sign-out"></i>
+                  <span>ออกจากระบบ</span>
+                </button>
+              </div>
+            </Transition>
           </div>
         </nav>
 
         <!-- Mobile quick menu toggle -->
         <div v-if="authStore.isAuthenticated" class="mobile-more-wrapper">
-          <button 
-            type="button" 
-            class="mobile-more-btn" 
-            @click="showMoreMenu = !showMoreMenu"
+          <button
+            type="button"
+            class="mobile-more-btn"
+            @click.stop="showMoreMenu = !showMoreMenu"
+            :aria-expanded="showMoreMenu"
             aria-label="เมนูทั้งหมด"
           >
             <i class="pi pi-bars"></i>
           </button>
-          
-          <div v-if="showMoreMenu" class="mobile-dropdown-sheet" @click="showMoreMenu = false">
-            <div class="mobile-sheet-content" @click.stop>
-              <div class="sheet-header">
-                <span class="sheet-title">เมนูเพิ่มเติม</span>
-                <button type="button" class="sheet-close-btn" @click="showMoreMenu = false">✕</button>
-              </div>
-              <div class="sheet-links">
-                <router-link to="/budget" class="sheet-link" @click="showMoreMenu = false">
-                  <i class="pi pi-wallet"></i>
-                  <span>ตั้งค่างบประมาณรายวัน</span>
-                </router-link>
-                <router-link to="/monthly-budget" class="sheet-link" @click="showMoreMenu = false">
-                  <i class="pi pi-calendar"></i>
-                  <span>งบประมาณรายเดือน</span>
-                </router-link>
-                <router-link to="/manage-menus" class="sheet-link" @click="showMoreMenu = false">
-                  <i class="pi pi-list"></i>
-                  <span>จัดการร้านและเมนูอาหาร</span>
-                </router-link>
-                <router-link to="/orders" class="sheet-link" @click="showMoreMenu = false">
-                  <i class="pi pi-shopping-bag"></i>
-                  <span>รายการสั่งซื้อออนไลน์</span>
-                </router-link>
-                <router-link to="/profile" class="sheet-link" @click="showMoreMenu = false">
-                  <i class="pi pi-user"></i>
-                  <span>โปรไฟล์และข้อมูลส่วนตัว</span>
-                </router-link>
-                <div class="sheet-divider"></div>
-                <button class="sheet-link sheet-danger" @click="logout">
-                  <i class="pi pi-sign-out"></i>
-                  <span>ออกจากระบบ</span>
-                </button>
+
+          <Transition name="sheet-fade">
+            <div v-if="showMoreMenu" class="mobile-dropdown-sheet" @click="showMoreMenu = false">
+              <div class="mobile-sheet-content" @click.stop>
+                <div class="sheet-handle" aria-hidden="true"></div>
+                <div class="sheet-header">
+                  <div>
+                    <span class="sheet-title">เมนูเพิ่มเติม</span>
+                    <p v-if="authStore.user?.username" class="sheet-user">
+                      สวัสดี, {{ authStore.user.username }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="sheet-close-btn"
+                    @click="showMoreMenu = false"
+                    aria-label="ปิดเมนู"
+                  >
+                    <i class="pi pi-times"></i>
+                  </button>
+                </div>
+                <div class="sheet-links">
+                  <router-link to="/budget" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                    <i class="pi pi-wallet"></i>
+                    <span>ตั้งค่างบประมาณรายวัน</span>
+                  </router-link>
+                  <router-link to="/monthly-budget" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                    <i class="pi pi-calendar"></i>
+                    <span>งบประมาณรายเดือน</span>
+                  </router-link>
+                  <router-link to="/manage-menus" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                    <i class="pi pi-list"></i>
+                    <span>จัดการร้านและเมนูอาหาร</span>
+                  </router-link>
+                  <router-link to="/orders" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                    <i class="pi pi-shopping-bag"></i>
+                    <span>รายการสั่งซื้อออนไลน์</span>
+                  </router-link>
+                  <router-link to="/profile" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                    <i class="pi pi-id-card"></i>
+                    <span>โปรไฟล์และข้อมูลส่วนตัว</span>
+                  </router-link>
+                  <div class="sheet-divider"></div>
+                  <button type="button" class="sheet-link sheet-danger" @click="logout">
+                    <i class="pi pi-sign-out"></i>
+                    <span>ออกจากระบบ</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          </Transition>
         </div>
       </div>
     </div>
@@ -175,18 +250,19 @@ function handleSync() {
   z-index: 40;
   background-color: var(--primary-color);
   color: #ffffff;
-  padding: 0.6rem 1rem;
-  padding-top: max(0.6rem, env(safe-area-inset-top, 0px));
-  box-shadow: 0 2px 8px rgba(27, 77, 62, 0.15);
+  padding: 0.55rem 1rem;
+  padding-top: max(0.55rem, var(--safe-top));
+  box-shadow: 0 2px 10px rgba(27, 77, 62, 0.16);
 }
 
 .header-container {
-  max-width: 1100px;
+  max-width: var(--container-max);
   margin: 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
   min-height: 44px;
+  gap: 0.75rem;
 }
 
 .logo-link {
@@ -195,10 +271,17 @@ function handleSync() {
   gap: 0.6rem;
   text-decoration: none;
   color: #ffffff;
+  border-radius: var(--border-radius-sm);
+  padding: 0.15rem 0.25rem;
+  transition: opacity var(--transition-fast);
+}
+
+.logo-link:hover {
+  opacity: 0.92;
 }
 
 .logo-icon {
-  font-size: 1.5rem;
+  font-size: 1.55rem;
   line-height: 1;
 }
 
@@ -208,64 +291,61 @@ function handleSync() {
 }
 
 .logo-title {
-  font-family: 'Prompt', sans-serif;
+  font-family: var(--font-sans);
   font-weight: 700;
-  font-size: 1.15rem;
-  letter-spacing: -0.01em;
+  font-size: 1.125rem;
+  letter-spacing: -0.02em;
   color: #ffffff;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .logo-tagline {
   font-size: 0.7rem;
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.78);
   font-weight: 400;
 }
 
 .header-right {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.65rem;
 }
 
-.offline-badge {
-  display: flex;
+.status-badge {
+  display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  background-color: rgba(220, 38, 38, 0.2);
-  border: 1px solid rgba(220, 38, 38, 0.4);
-  color: #fecaca;
-  padding: 0.25rem 0.6rem;
+  padding: 0.25rem 0.65rem;
   border-radius: var(--border-radius-full);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: 600;
+  font-family: inherit;
+}
+
+.status-badge--offline {
+  background-color: rgba(220, 38, 38, 0.22);
+  border: 1px solid rgba(254, 202, 202, 0.4);
+  color: #fee2e2;
 }
 
 .offline-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: #ef4444;
+  background-color: #f87171;
 }
 
-.sync-badge {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  background-color: rgba(229, 169, 60, 0.25);
-  border: 1px solid rgba(229, 169, 60, 0.5);
+.status-badge--sync {
+  background-color: rgba(229, 169, 60, 0.24);
+  border: 1px solid rgba(254, 243, 199, 0.45);
   color: #fef3c7;
-  padding: 0.25rem 0.6rem;
-  border-radius: var(--border-radius-full);
-  font-size: 0.75rem;
-  font-weight: 500;
   cursor: pointer;
 }
 
 .desktop-nav {
   display: none;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.35rem;
 }
 
 @media (min-width: 768px) {
@@ -278,17 +358,18 @@ function handleSync() {
 }
 
 .nav-item {
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.84);
   text-decoration: none;
-  padding: 0.4rem 0.8rem;
+  padding: 0.45rem 0.85rem;
   border-radius: var(--border-radius-sm);
   font-size: 0.9rem;
   font-weight: 500;
-  transition: all 0.15s ease;
-  display: flex;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+  display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.35rem;
   min-height: 40px;
+  white-space: nowrap;
 }
 
 .nav-item:hover {
@@ -296,16 +377,21 @@ function handleSync() {
   background-color: rgba(255, 255, 255, 0.12);
 }
 
-.nav-item.router-link-exact-active,
-.nav-item.router-link-active {
+.nav-item.is-active {
   color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.18);
+  background-color: rgba(255, 255, 255, 0.2);
   font-weight: 600;
 }
 
 .highlight-nav {
-  color: var(--mango-accent) !important;
+  color: var(--mango-accent);
   font-weight: 600;
+}
+
+.highlight-nav:hover,
+.highlight-nav.is-active {
+  color: #fde68a;
+  background-color: rgba(229, 169, 60, 0.18);
 }
 
 .more-menu-wrapper {
@@ -314,47 +400,74 @@ function handleSync() {
 
 .more-trigger-btn {
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   color: #ffffff;
-  padding: 0.4rem 0.8rem;
+  padding: 0.45rem 0.85rem;
   border-radius: var(--border-radius-sm);
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 500;
   font-family: inherit;
   min-height: 40px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
-.more-trigger-btn:hover {
-  background-color: rgba(255, 255, 255, 0.12);
+.more-trigger-btn:hover,
+.more-trigger-btn.is-active {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.more-trigger-btn i {
+  transition: transform var(--transition-fast);
+}
+
+.rotate-180 {
+  transform: rotate(180deg);
 }
 
 .dropdown-menu {
   position: absolute;
-  top: calc(100% + 0.4rem);
+  top: calc(100% + 0.5rem);
   right: 0;
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-main);
   border-radius: var(--border-radius);
   box-shadow: var(--shadow-lg);
   border: 1px solid var(--surface-border);
-  min-width: 200px;
-  padding: 0.5rem;
+  min-width: 224px;
+  padding: 0.45rem;
   display: flex;
   flex-direction: column;
+  gap: 0.15rem;
   z-index: 50;
+}
+
+.dropdown-user {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.2rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  background: var(--primary-light);
+  border-radius: var(--border-radius-sm);
 }
 
 .dropdown-item {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.6rem 0.8rem;
+  gap: 0.65rem;
+  padding: 0.6rem 0.75rem;
   color: var(--text-main);
   text-decoration: none;
   font-size: 0.875rem;
+  font-weight: 500;
   border-radius: var(--border-radius-sm);
   border: none;
   background: transparent;
@@ -363,100 +476,125 @@ function handleSync() {
   cursor: pointer;
   font-family: inherit;
   min-height: 40px;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
-.dropdown-item:hover {
-  background-color: var(--surface-hover);
+.dropdown-item:hover,
+.dropdown-item.is-active {
+  background-color: var(--primary-light);
   color: var(--primary-color);
+}
+
+.dropdown-item.is-active {
+  font-weight: 600;
 }
 
 .dropdown-divider {
   height: 1px;
   background-color: var(--surface-border);
-  margin: 0.4rem 0;
+  margin: 0.35rem 0;
 }
 
 .text-danger {
   color: var(--warning-coral) !important;
 }
 
+.text-danger:hover {
+  background-color: var(--warning-coral-light) !important;
+}
+
 /* Mobile more sheet */
 .mobile-more-btn {
-  background: transparent;
-  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   color: #ffffff;
-  font-size: 1.25rem;
-  width: 44px;
-  height: 44px;
+  font-size: 1.15rem;
+  width: 42px;
+  height: 42px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   border-radius: var(--border-radius-sm);
+  transition: background-color var(--transition-fast);
+}
+
+.mobile-more-btn:active {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .mobile-dropdown-sheet {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(15, 23, 20, 0.45);
+  backdrop-filter: blur(2px);
   z-index: 100;
   display: flex;
   align-items: flex-end;
 }
 
 .mobile-sheet-content {
-  background: #ffffff;
+  background: var(--surface-card);
   width: 100%;
-  border-radius: 20px 20px 0 0;
-  padding: 1.25rem;
-  padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 1.5rem));
-  box-shadow: 0 -4px 20px rgba(0,0,0,0.15);
-  animation: slideUp 0.25s ease-out;
+  border-radius: 22px 22px 0 0;
+  padding: 0.75rem 1.25rem;
+  padding-bottom: max(1.5rem, var(--safe-bottom));
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.16);
 }
 
-@keyframes slideUp {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-border-strong);
+  margin: 0 auto 0.85rem;
 }
 
 .sheet-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1rem;
+  align-items: flex-start;
+  margin-bottom: 0.85rem;
 }
 
 .sheet-title {
-  font-weight: 600;
-  font-size: 1.1rem;
+  font-weight: 700;
+  font-size: 1.05rem;
   color: var(--primary-color);
+  display: block;
+}
+
+.sheet-user {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin: 0.15rem 0 0;
 }
 
 .sheet-close-btn {
-  background: #f1f5f9;
+  background: var(--surface-subtle);
   border: none;
   border-radius: 50%;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 0.9rem;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .sheet-links {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.25rem;
 }
 
 .sheet-link {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem;
+  gap: 0.8rem;
+  padding: 0.75rem 0.85rem;
   border-radius: var(--border-radius-sm);
   color: var(--text-main);
   text-decoration: none;
@@ -465,11 +603,21 @@ function handleSync() {
   background: transparent;
   border: none;
   width: 100%;
-  min-height: 44px;
+  min-height: 46px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
 }
 
-.sheet-link:hover, .sheet-link:active {
-  background: var(--surface-hover);
+.sheet-link:hover,
+.sheet-link:active,
+.sheet-link.is-active {
+  background: var(--primary-light);
+  color: var(--primary-color);
+}
+
+.sheet-link.is-active {
+  font-weight: 600;
 }
 
 .sheet-link i {
@@ -480,13 +628,52 @@ function handleSync() {
 .sheet-divider {
   height: 1px;
   background: var(--surface-border);
-  margin: 0.5rem 0;
+  margin: 0.45rem 0;
 }
 
 .sheet-danger {
   color: var(--warning-coral);
 }
+
 .sheet-danger i {
   color: var(--warning-coral);
+}
+
+.sheet-danger:hover,
+.sheet-danger:active {
+  background: var(--warning-coral-light);
+  color: var(--warning-coral);
+}
+
+/* Transitions */
+.dropdown-pop-enter-active,
+.dropdown-pop-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.dropdown-pop-enter-from,
+.dropdown-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+}
+
+.sheet-fade-enter-active,
+.sheet-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.sheet-fade-enter-active .mobile-sheet-content,
+.sheet-fade-leave-active .mobile-sheet-content {
+  transition: transform 0.24s var(--ease-out);
+}
+
+.sheet-fade-enter-from,
+.sheet-fade-leave-to {
+  opacity: 0;
+}
+
+.sheet-fade-enter-from .mobile-sheet-content,
+.sheet-fade-leave-to .mobile-sheet-content {
+  transform: translateY(100%);
 }
 </style>

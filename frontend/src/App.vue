@@ -10,16 +10,20 @@ import MobileNavBar from '@/components/common/MobileNavBar.vue'
 <template>
   <div class="app-container">
     <AppHeader />
-    
+
     <main class="main-content">
-      <RouterView />
+      <RouterView v-slot="{ Component }">
+        <Transition name="page-fade" mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </RouterView>
     </main>
 
     <AppFooter />
     <MobileNavBar />
-    
+
     <!-- Global UI Components -->
-    <Toast />
+    <Toast position="top-center" />
     <ConfirmDialog />
   </div>
 </template>
@@ -35,18 +39,31 @@ import MobileNavBar from '@/components/common/MobileNavBar.vue'
 
 .main-content {
   flex: 1;
-  padding: 0.75rem;
-  max-width: 1000px;
+  padding: 1rem 0.875rem;
+  max-width: var(--container-max);
   margin: 0 auto;
   width: 100%;
   /* Ensure padding on mobile so content isn't covered by bottom nav */
-  padding-bottom: calc(70px + env(safe-area-inset-bottom, 1rem));
+  padding-bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 1.5rem);
 }
 
 @media (min-width: 768px) {
   .main-content {
-    padding: 1.5rem 1rem;
-    padding-bottom: 2rem;
+    padding: 1.75rem 1.25rem 2.5rem;
   }
+}
+
+.page-fade-enter-active,
+.page-fade-leave-active {
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.page-fade-leave-to {
+  opacity: 0;
 }
 </style>

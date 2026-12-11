@@ -18,26 +18,41 @@ const loading = ref(false)
 const error = ref('')
 
 const handleRegister = async () => {
-  if (!username.value || !email.value || !password.value) {
+  if (!username.value.trim() || !email.value.trim() || !password.value) {
     error.value = 'กรุณากรอกข้อมูลให้ครบถ้วน'
     return
   }
-  
-  if (password.value !== confirmPassword.value) {
-    error.value = 'รหัสผ่านไม่ตรงกัน'
+
+  if (username.value.trim().length < 3) {
+    error.value = 'ชื่อผู้ใช้ต้องมีอย่างน้อย 3 ตัวอักษร'
     return
   }
-  
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) {
+    error.value = 'รูปแบบอีเมลไม่ถูกต้อง'
+    return
+  }
+
+  if (password.value.length < 6) {
+    error.value = 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร'
+    return
+  }
+
+  if (password.value !== confirmPassword.value) {
+    error.value = 'รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน'
+    return
+  }
+
   loading.value = true
   error.value = ''
-  
+
   try {
-    const success = await authStore.register({ 
-      username: username.value, 
-      email: email.value, 
-      password: password.value 
+    const success = await authStore.register({
+      username: username.value.trim(),
+      email: email.value.trim(),
+      password: password.value
     })
-    
+
     if (success) {
       router.push({ name: 'login', query: { registered: 'true' } })
     } else {
@@ -52,43 +67,192 @@ const handleRegister = async () => {
 </script>
 
 <template>
-  <div class="flex items-center justify-center min-h-screen bg-gray-50">
-    <div class="w-full max-w-md p-6 bg-white rounded-xl shadow-md">
-      <div class="text-center mb-6">
-        <h1 class="text-2xl font-bold text-primary">สมัครสมาชิก</h1>
-        <p class="text-gray-500 mt-2">Lunch Expense Tracker</p>
+  <div class="auth-page">
+    <div class="auth-card app-card">
+      <div class="auth-header">
+        <div class="auth-logo" aria-hidden="true">🍱</div>
+        <h1 class="auth-title">สมัครสมาชิก</h1>
+        <p class="auth-subtitle">เริ่มต้นบันทึกค่าอาหารกลางวันและคุมงบง่ายๆ</p>
       </div>
-      
-      <Message v-if="error" severity="error" :closable="false" class="mb-4">{{ error }}</Message>
-      
-      <form @submit.prevent="handleRegister" class="flex flex-col gap-4">
-        <div class="flex flex-col gap-2">
-          <label for="username">ชื่อผู้ใช้</label>
-          <InputText id="username" v-model="username" />
+
+      <Message v-if="error" severity="error" :closable="false" class="auth-message">
+        {{ error }}
+      </Message>
+
+      <form @submit.prevent="handleRegister" class="auth-form">
+        <div class="form-group">
+          <label for="username" class="form-label">ชื่อผู้ใช้</label>
+          <InputText
+            id="username"
+            v-model="username"
+            autocomplete="username"
+            placeholder="อย่างน้อย 3 ตัวอักษร"
+            class="auth-input"
+          />
         </div>
-        
-        <div class="flex flex-col gap-2">
-          <label for="email">อีเมล</label>
-          <InputText id="email" type="email" v-model="email" />
+
+        <div class="form-group">
+          <label for="email" class="form-label">อีเมล</label>
+          <InputText
+            id="email"
+            type="email"
+            v-model="email"
+            autocomplete="email"
+            placeholder="student@example.com"
+            class="auth-input"
+          />
         </div>
-        
-        <div class="flex flex-col gap-2">
-          <label for="password">รหัสผ่าน</label>
-          <Password id="password" v-model="password" toggleMask />
+
+        <div class="form-group">
+          <label for="password" class="form-label">รหัสผ่าน</label>
+          <Password
+            id="password"
+            v-model="password"
+            toggleMask
+            autocomplete="new-password"
+            placeholder="อย่างน้อย 6 ตัวอักษร"
+            promptLabel="ตั้งรหัสผ่าน"
+            weakLabel="คาดเดาง่าย"
+            mediumLabel="ปานกลาง"
+            strongLabel="ปลอดภัยดี"
+            class="auth-password"
+            inputClass="auth-password-input"
+          />
         </div>
-        
-        <div class="flex flex-col gap-2">
-          <label for="confirmPassword">ยืนยันรหัสผ่าน</label>
-          <Password id="confirmPassword" v-model="confirmPassword" :feedback="false" toggleMask />
+
+        <div class="form-group">
+          <label for="confirmPassword" class="form-label">ยืนยันรหัสผ่าน</label>
+          <Password
+            id="confirmPassword"
+            v-model="confirmPassword"
+            :feedback="false"
+            toggleMask
+            autocomplete="new-password"
+            placeholder="กรอกรหัสผ่านอีกครั้ง"
+            class="auth-password"
+            inputClass="auth-password-input"
+          />
         </div>
-        
-        <Button type="submit" label="สมัครสมาชิก" :loading="loading" class="mt-4" />
+
+        <Button
+          type="submit"
+          label="สมัครสมาชิก"
+          icon="pi pi-user-plus"
+          :loading="loading"
+          class="auth-submit-btn"
+        />
       </form>
-      
-      <div class="text-center mt-6 text-sm">
-        มีบัญชีอยู่แล้ว? 
-        <router-link to="/login" class="text-primary font-semibold hover:underline">เข้าสู่ระบบ</router-link>
+
+      <div class="auth-footer">
+        <span>มีบัญชีอยู่แล้ว?</span>
+        <router-link to="/login" class="auth-link">เข้าสู่ระบบ</router-link>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.auth-page {
+  min-height: calc(100dvh - 140px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 0.5rem;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 2rem 1.5rem;
+  border-radius: var(--border-radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+@media (min-width: 640px) {
+  .auth-card {
+    padding: 2.25rem 2rem;
+  }
+}
+
+.auth-header {
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+
+.auth-logo {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 0.85rem;
+  border-radius: var(--border-radius);
+  background: var(--primary-color);
+  color: var(--mango-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.85rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.auth-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--primary-color);
+  margin: 0;
+}
+
+.auth-subtitle {
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  margin: 0.35rem 0 0;
+}
+
+.auth-message {
+  margin-bottom: 1rem;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.auth-input,
+.auth-password {
+  width: 100%;
+}
+
+.auth-password :deep(.p-inputtext),
+:deep(.auth-password-input) {
+  width: 100%;
+}
+
+.auth-submit-btn {
+  width: 100%;
+  margin-top: 0.35rem;
+  min-height: 46px;
+  font-size: 1rem;
+}
+
+.auth-footer {
+  margin-top: 1.5rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--surface-border);
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.auth-link {
+  color: var(--primary-color);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
+}
+</style>

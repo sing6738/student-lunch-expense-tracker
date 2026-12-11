@@ -196,8 +196,8 @@ function handleSubmit() {
       <!-- Localized Error State with Retry for Restaurant Load -->
       <div v-if="restaurantsLoadError" class="load-error-banner">
         <i class="pi pi-exclamation-triangle text-coral"></i>
-        <div class="flex-1">
-          <span class="text-xs font-semibold text-coral block">{{ restaurantsLoadError }}</span>
+        <div class="error-banner-body">
+          <span class="error-banner-text">{{ restaurantsLoadError }}</span>
         </div>
         <button 
           type="button" 
@@ -220,10 +220,15 @@ function handleSubmit() {
             placeholder="ค้นหาร้านอาหารในโรงเรียน..." 
             class="custom-search-input"
           />
-          <button v-if="restaurantSearch" type="button" class="clear-btn" @click="restaurantSearch = ''">✕</button>
+          <button v-if="restaurantSearch" type="button" class="clear-btn" aria-label="ล้างคำค้นหา" @click="restaurantSearch = ''">✕</button>
         </div>
 
-        <div class="chips-container" role="radiogroup" aria-label="รายชื่อร้านอาหาร">
+        <div v-if="filteredRestaurants.length === 0" class="hint-card">
+          <i class="pi pi-search"></i>
+          <span>ไม่พบร้านอาหารที่ตรงกับ "{{ restaurantSearch }}"</span>
+        </div>
+
+        <div v-else class="chips-container" role="radiogroup" aria-label="รายชื่อร้านอาหาร">
           <button
             v-for="r in filteredRestaurants"
             :key="r.id"
@@ -248,7 +253,7 @@ function handleSubmit() {
           <span class="step-num">2</span>
           เลือกเมนูอาหาร <span class="required">*</span>
         </label>
-        <span v-if="selectedMenu" class="selected-badge">
+        <span v-if="selectedMenu" class="selected-badge tabular-nums">
           {{ selectedMenu.name }} ({{ formatTHB(selectedMenu.price) }})
         </span>
       </div>
@@ -266,8 +271,8 @@ function handleSubmit() {
       <div v-else-if="menus.length === 0" class="hint-card">
         <i class="pi pi-exclamation-circle"></i>
         <div>
-          <p class="m-0">ร้านนี้ยังไม่มีเมนูในระบบ</p>
-          <router-link to="/manage-menus" class="text-xs font-semibold text-primary underline">
+          <p class="hint-title">ร้านนี้ยังไม่มีเมนูในระบบ</p>
+          <router-link to="/manage-menus" class="hint-link">
             เพิ่มเมนูของร้านนี้
           </router-link>
         </div>
@@ -275,7 +280,7 @@ function handleSubmit() {
 
       <div v-else>
         <!-- Menu search if more than 4 items -->
-        <div v-if="menus.length > 4" class="search-input-wrap mb-2">
+        <div v-if="menus.length > 4" class="search-input-wrap menu-search-wrap">
           <i class="pi pi-search search-icon"></i>
           <input 
             v-model="menuSearch" 
@@ -283,9 +288,15 @@ function handleSubmit() {
             placeholder="ค้นหาชื่อเมนู..." 
             class="custom-search-input"
           />
+          <button v-if="menuSearch" type="button" class="clear-btn" aria-label="ล้างคำค้นหา" @click="menuSearch = ''">✕</button>
         </div>
 
-        <div class="menu-grid" role="radiogroup" aria-label="รายการเมนู">
+        <div v-if="filteredMenus.length === 0" class="hint-card">
+          <i class="pi pi-search"></i>
+          <span>ไม่พบเมนูที่ตรงกับ "{{ menuSearch }}"</span>
+        </div>
+
+        <div v-else class="menu-grid" role="radiogroup" aria-label="รายการเมนู">
           <button
             v-for="m in filteredMenus"
             :key="m.id"
@@ -296,7 +307,7 @@ function handleSubmit() {
             :aria-checked="menuId === m.id"
           >
             <span class="menu-chip-name">{{ m.name }}</span>
-            <span class="menu-chip-price">{{ formatTHB(m.price) }}</span>
+            <span class="menu-chip-price tabular-nums">{{ formatTHB(m.price) }}</span>
           </button>
         </div>
       </div>
@@ -321,7 +332,7 @@ function handleSubmit() {
             :max="10000" 
             :step="1"
             class="amount-input"
-            inputClass="text-2xl font-bold text-center"
+            inputClass="amount-number-input tabular-nums"
             placeholder="0"
           />
         </div>
@@ -340,16 +351,16 @@ function handleSubmit() {
       <div class="budget-simulator-card" :class="{ 'sim-over': isProjectedOver }">
         <div class="sim-row">
           <span class="sim-label">งบที่เหลือปัจจุบัน:</span>
-          <span class="sim-value">{{ formatTHB(currentRemaining) }}</span>
+          <span class="sim-value tabular-nums">{{ formatTHB(currentRemaining) }}</span>
         </div>
         <div class="sim-row">
           <span class="sim-label">หักค่ามื้อนี้:</span>
-          <span class="sim-value text-danger">-{{ formatTHB(amount || 0) }}</span>
+          <span class="sim-value text-coral tabular-nums">-{{ formatTHB(amount || 0) }}</span>
         </div>
         <div class="sim-divider"></div>
-        <div class="sim-row font-bold">
+        <div class="sim-row sim-row-total">
           <span class="sim-label">หลังมื้อนี้จะเหลือ:</span>
-          <span class="sim-value" :class="isProjectedOver ? 'text-danger' : 'text-primary'">
+          <span class="sim-value tabular-nums" :class="isProjectedOver ? 'text-coral' : 'text-primary'">
             {{ formatTHB(projectedRemaining) }}
           </span>
         </div>
@@ -369,7 +380,7 @@ function handleSubmit() {
       
       <div class="accordion-content">
         <div class="form-field">
-          <label class="text-xs font-semibold text-muted">หมวดหมู่</label>
+          <label class="field-label">หมวดหมู่</label>
           <div class="category-chips">
             <button
               v-for="cat in EXPENSE_CATEGORIES"
@@ -384,14 +395,14 @@ function handleSubmit() {
           </div>
         </div>
 
-        <div class="form-field mt-3">
-          <label class="text-xs font-semibold text-muted">วันที่จ่าย</label>
+        <div class="form-field field-spacing">
+          <label class="field-label">วันที่จ่าย</label>
           <input v-model="date" type="date" class="custom-date-input" />
         </div>
 
-        <div class="form-field mt-3">
-          <label class="text-xs font-semibold text-muted">โน้ตช่วยจำ (ถ้ามี)</label>
-          <InputText v-model="note" placeholder="เช่น กินกับเพื่อน, จ่ายพร้อมเป๊ปซี่" class="w-full" />
+        <div class="form-field field-spacing">
+          <label class="field-label">โน้ตช่วยจำ (ถ้ามี)</label>
+          <InputText v-model="note" placeholder="เช่น กินกับเพื่อน, จ่ายพร้อมเป๊ปซี่" class="full-width-input" />
         </div>
       </div>
     </details>
@@ -799,28 +810,95 @@ function handleSubmit() {
   font-weight: 600;
 }
 
+.error-banner-body {
+  flex: 1;
+}
+
+.error-banner-text {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--warning-coral);
+  display: block;
+}
+
+.text-coral {
+  color: var(--warning-coral);
+}
+
+.text-primary {
+  color: var(--primary-color);
+}
+
+.hint-title {
+  margin: 0;
+}
+
+.hint-link {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  text-decoration: underline;
+}
+
+.menu-search-wrap {
+  margin-bottom: 0.5rem;
+}
+
+:deep(.amount-number-input) {
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+  width: 100%;
+}
+
+.sim-row-total {
+  font-weight: 700;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.field-spacing {
+  margin-top: 0.85rem;
+}
+
+.field-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.full-width-input {
+  width: 100%;
+}
+
 .custom-date-input {
   width: 100%;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--surface-border);
+  border: 1px solid var(--surface-border-strong);
   border-radius: var(--border-radius-sm);
   font-family: inherit;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   min-height: 44px;
+  background: var(--surface-card);
+  color: var(--text-main);
 }
 
 /* Sticky Action Bar */
 .sticky-action-bar {
   position: fixed;
-  bottom: calc(56px + max(0.4rem, env(safe-area-inset-bottom, 0px)));
+  bottom: calc(var(--mobile-nav-height, 64px) + var(--safe-bottom, 0px));
   left: 0;
   right: 0;
   z-index: 35;
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(8px);
   border-top: 1px solid var(--surface-border);
-  padding: 0.6rem 1rem;
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.05);
+  padding: 0.65rem 1rem;
+  box-shadow: 0 -4px 14px rgba(27, 77, 62, 0.08);
 }
 
 @media (min-width: 768px) {
@@ -842,7 +920,7 @@ function handleSubmit() {
 
 .cancel-btn {
   background: #ffffff;
-  border: 1px solid var(--surface-border);
+  border: 1px solid var(--surface-border-strong);
   color: var(--text-muted);
   border-radius: var(--border-radius);
   padding: 0.75rem 1rem;
@@ -850,6 +928,10 @@ function handleSubmit() {
   cursor: pointer;
   font-family: inherit;
   min-height: 48px;
+}
+
+.cancel-btn:hover {
+  background: var(--surface-hover);
 }
 
 .submit-btn {
@@ -869,6 +951,11 @@ function handleSubmit() {
   font-family: inherit;
   box-shadow: 0 4px 12px rgba(27, 77, 62, 0.25);
   min-height: 48px;
+  transition: background-color var(--transition-fast);
+}
+
+.submit-btn:hover:not(:disabled) {
+  background: var(--primary-color-hover);
 }
 
 .submit-btn:disabled {

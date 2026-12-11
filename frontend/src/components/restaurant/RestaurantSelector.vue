@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { onMounted } from 'vue'
 import { useField } from 'vee-validate'
 import { useRestaurantsStore } from '@/stores/restaurants'
-import type { Restaurant } from '@/types/restaurant'
 import Select from 'primevue/select'
 
 interface Props {
@@ -22,17 +21,9 @@ const emit = defineEmits<{
 const restaurantsStore = useRestaurantsStore()
 const { value: field, errorMessage } = useField<number | null>('restaurant_id')
 
-const selectedRestaurant = ref<Restaurant | null>(null)
-
 onMounted(() => {
-  restaurantsStore.fetchRestaurants()
-})
-
-watch(() => props.modelValue, (val) => {
-  if (val) {
-    selectedRestaurant.value = restaurantsStore.activeRestaurants.find(r => r.id === val) || null
-  } else {
-    selectedRestaurant.value = null
+  if (restaurantsStore.restaurants.length === 0) {
+    restaurantsStore.fetchRestaurants().catch(() => {})
   }
 })
 
@@ -49,29 +40,34 @@ function clearSelection(): void {
 
 <template>
   <div class="restaurant-selector">
-    <label class="p-inputwrapper w-full block">
-      <Select
-        v-model="field"
-        :options="restaurantsStore.activeRestaurants"
-        optionLabel="name"
-        optionValue="id"
-        placeholder="เลือกร้านอาหาร"
-        :disabled="props.disabled"
-        :filter="true"
-        filterBy="name"
-        :showClear="!props.disabled"
-        @change="handleSelect($event.value)"
-        @clear="clearSelection"
-        class="w-full"
-      />
-      <small v-if="errorMessage" class="p-error">{{ errorMessage }}</small>
-    </label>
+    <Select
+      v-model="field"
+      :options="restaurantsStore.activeRestaurants"
+      optionLabel="name"
+      optionValue="id"
+      placeholder="เลือกร้านอาหาร"
+      :disabled="props.disabled"
+      :loading="restaurantsStore.loading"
+      :filter="true"
+      filterBy="name"
+      :showClear="!props.disabled"
+      class="selector-control"
+      @change="handleSelect($event.value)"
+      @clear="clearSelection"
+    />
+    <small v-if="errorMessage" class="form-error">{{ errorMessage }}</small>
   </div>
 </template>
 
 <style scoped>
-.restaurant-selector :deep(.p-dropdown),
-.restaurant-selector :deep(.p-select) {
+.restaurant-selector {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.selector-control {
   width: 100%;
 }
 </style>

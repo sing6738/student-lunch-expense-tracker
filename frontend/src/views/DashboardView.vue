@@ -24,6 +24,19 @@ const settingBudget = ref(false)
 // Retrying individual sections
 const retryingBudget = ref(false)
 const retryingExpenses = ref(false)
+const syncingOffline = ref(false)
+
+async function handleSyncOffline() {
+  syncingOffline.value = true
+  try {
+    await expensesStore.syncQueue()
+    await loadDashboardData()
+  } catch {
+    // stay in queue
+  } finally {
+    syncingOffline.value = false
+  }
+}
 
 // Current date & greeting
 const todayDateStr = computed(() => formatDateTH(new Date()))
@@ -210,34 +223,57 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
       </div>
     </section>
 
+    <!-- Offline Pending Queue Banner -->
+    <div v-if="expensesStore.offlineQueueCount > 0" class="state-card offline-banner">
+      <div class="state-row-left">
+        <i class="pi pi-cloud-upload state-icon-mango"></i>
+        <div class="state-text">
+          <p class="state-title-mango">มี {{ expensesStore.offlineQueueCount }} รายการรอซิงค์</p>
+          <p class="state-sub">บันทึกแบบออฟไลน์ไว้แล้ว กดซิงค์เมื่อมีสัญญาณเน็ต</p>
+        </div>
+      </div>
+      <Button
+        label="ซิงค์เลย"
+        icon="pi pi-sync"
+        size="small"
+        :loading="syncingOffline"
+        class="p-button-outlined"
+        @click="handleSyncOffline"
+      />
+    </div>
+
     <!-- Global Network Failure when all critical calls fail -->
     <div v-if="budgetFailed && expensesFailed" class="state-card error-card">
-      <i class="pi pi-wifi text-coral text-xl"></i>
-      <div class="state-text flex-1">
-        <p class="font-bold text-coral">ไม่สามารถเชื่อมต่อข้อมูลได้</p>
-        <p class="text-xs text-muted">เครือข่ายขัดข้อง กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่</p>
+      <div class="state-row-left">
+        <i class="pi pi-wifi state-icon-coral"></i>
+        <div class="state-text">
+          <p class="state-title-coral">ไม่สามารถเชื่อมต่อข้อมูลได้</p>
+          <p class="state-sub">เครือข่ายขัดข้อง กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่</p>
+        </div>
       </div>
       <Button label="โหลดใหม่ทั้งหมด" icon="pi pi-refresh" size="small" class="p-button-outlined" @click="loadDashboardData" />
     </div>
 
     <!-- Skeleton Loading State -->
     <div v-if="loading && !budgetStore.summary" class="skeleton-container" aria-label="กำลังโหลดข้อมูล">
-      <div class="skeleton-card skeleton-budget-card"></div>
+      <div class="skeleton skeleton-budget-card"></div>
       <div class="skeleton-actions">
-        <div class="skeleton-btn"></div>
-        <div class="skeleton-btn"></div>
+        <div class="skeleton skeleton-btn"></div>
+        <div class="skeleton skeleton-btn"></div>
       </div>
-      <div class="skeleton-card skeleton-list-card"></div>
+      <div class="skeleton skeleton-list-card"></div>
     </div>
 
     <template v-else>
       <!-- PRIMARY TODAY BUDGET CARD -->
       <section v-if="budgetFailed && !budgetStore.summary" class="today-budget-card localized-error-card">
-        <div class="flex items-center gap-3">
-          <i class="pi pi-exclamation-circle text-coral text-2xl"></i>
-          <div class="flex-1">
-            <h3 class="font-bold text-main m-0">ไม่สามารถโหลดข้อมูลงบประมาณได้</h3>
-            <p class="text-xs text-muted m-0 mt-1">สัญญาณขัดข้อง ไม่สามารถดึงงบคงเหลือวันนี้ได้</p>
+        <div class="state-row">
+          <div class="state-row-left">
+            <i class="pi pi-exclamation-circle state-icon-coral"></i>
+            <div class="state-text">
+              <h3 class="state-title-main">ไม่สามารถโหลดข้อมูลงบประมาณได้</h3>
+              <p class="state-sub">สัญญาณขัดข้อง ไม่สามารถดึงงบคงเหลือวันนี้ได้</p>
+            </div>
           </div>
           <Button 
             label="ลองใหม่" 
@@ -257,7 +293,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
             งบประมาณวันนี้
           </span>
           <router-link to="/budget" class="edit-budget-btn" aria-label="แก้ไขงบรายวัน">
-            <span class="budget-target-pill">งบวันละ {{ formatTHB(dailyBudget) }}</span>
+            <span class="budget-target-pill tabular-nums">งบวันละ {{ formatTHB(dailyBudget) }}</span>
             <i class="pi pi-pencil"></i>
           </router-link>
         </div>
@@ -266,14 +302,14 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
         <div class="budget-figures">
           <div class="remaining-group">
             <span class="figure-label">{{ isOverBudget ? 'เกินงบไปแล้ว' : 'ยอดคงเหลือวันนี้' }}</span>
-            <div class="figure-amount" :class="isOverBudget ? 'text-coral' : 'text-mango'">
+            <div class="figure-amount tabular-nums" :class="isOverBudget ? 'text-coral' : 'text-mango'">
               {{ isOverBudget ? formatTHB(spentToday - dailyBudget) : formatTHB(remainingToday) }}
             </div>
           </div>
           
           <div class="spent-badge">
             <span class="spent-label">ใช้ไปแล้ว</span>
-            <span class="spent-value">{{ formatTHB(spentToday) }}</span>
+            <span class="spent-value tabular-nums">{{ formatTHB(spentToday) }}</span>
           </div>
         </div>
 
@@ -288,7 +324,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
           </div>
           <div class="progress-labels">
             <span>0%</span>
-            <span class="usage-text">{{ budgetRawPercent }}% ของงบ</span>
+            <span class="usage-text tabular-nums">{{ budgetRawPercent }}% ของงบ</span>
             <span>100%</span>
           </div>
         </div>
@@ -354,7 +390,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
             <span class="roulette-emoji">🎲</span>
           </div>
           <div class="cta-content">
-            <div class="flex items-center gap-1">
+            <div class="cta-title-row">
               <span class="cta-roulette-title">วันนี้กินอะไรดี?</span>
               <span class="sparkle-tag">สุ่มเมนู</span>
             </div>
@@ -367,8 +403,10 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
       <!-- QUICK RE-ORDER CHIPS (Derived from real student history) -->
       <section v-if="quickReorderItems.length > 0" class="quick-reorder-section">
         <div class="section-title-row">
-          <span class="section-badge-icon">⚡</span>
-          <h2 class="section-title">มื้อที่คุณสั่งบ่อย (บันทึกซ้ำเร็ว)</h2>
+          <div class="section-title-left">
+            <span class="section-badge-icon">⚡</span>
+            <h2 class="section-title-text">มื้อที่คุณสั่งบ่อย (บันทึกซ้ำเร็ว)</h2>
+          </div>
         </div>
         <div class="reorder-chips-scroll">
           <button 
@@ -383,7 +421,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
               <span class="reorder-menu-name">{{ item.menuName }}</span>
               <span class="reorder-shop-name">{{ item.restaurantName }}</span>
             </div>
-            <span class="reorder-price">{{ formatTHB(item.price) }}</span>
+            <span class="reorder-price tabular-nums">{{ formatTHB(item.price) }}</span>
           </button>
         </div>
       </section>
@@ -391,9 +429,9 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
       <!-- RECENT TRANSACTIONS (Compact, food-oriented) -->
       <section class="recent-expenses-section">
         <div class="section-title-row">
-          <div class="flex items-center gap-2">
+          <div class="section-title-left">
             <span class="section-badge-icon">🕒</span>
-            <h2 class="section-title">รายการล่าสุด</h2>
+            <h2 class="section-title-text">รายการล่าสุด</h2>
           </div>
           <router-link v-if="expensesStore.expenses.length > 0" to="/history" class="see-all-link">
             ดูทั้งหมด
@@ -403,10 +441,12 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 
         <!-- 1. Localized Error State for Expenses (Distinguished from empty state) -->
         <div v-if="expensesFailed && expensesStore.expenses.length === 0" class="state-card error-card">
-          <i class="pi pi-exclamation-triangle text-coral"></i>
-          <div class="state-text flex-1">
-            <p class="font-bold text-coral m-0">ไม่สามารถโหลดรายการล่าสุดได้</p>
-            <p class="text-xs text-muted m-0 mt-0.5">เกิดข้อผิดพลาดในการดึงข้อมูลจากเซิร์ฟเวอร์</p>
+          <div class="state-row-left">
+            <i class="pi pi-exclamation-triangle state-icon-coral"></i>
+            <div class="state-text">
+              <p class="state-title-coral">ไม่สามารถโหลดรายการล่าสุดได้</p>
+              <p class="state-sub">เกิดข้อผิดพลาดในการดึงข้อมูลจากเซิร์ฟเวอร์</p>
+            </div>
           </div>
           <Button 
             label="ลองใหม่" 
@@ -449,7 +489,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
               </div>
             </div>
             <div class="item-amount-wrap">
-              <span class="item-amount">-{{ formatTHB(exp.amount) }}</span>
+              <span class="item-amount tabular-nums">-{{ formatTHB(exp.amount) }}</span>
             </div>
           </div>
         </div>
@@ -458,9 +498,9 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
       <!-- SECONDARY MONTHLY SUMMARY (Subtle pill, below the fold) -->
       <section v-if="analyticsStore.summary && !analyticsFailed" class="secondary-monthly-pill">
         <div class="pill-left">
-          <i class="pi pi-chart-pie text-muted"></i>
+          <i class="pi pi-chart-pie pill-icon"></i>
           <span class="pill-label">ยอดสะสมเดือนนี้</span>
-          <span class="pill-value">{{ formatTHB(analyticsStore.summary.spent_month || 0) }}</span>
+          <span class="pill-value tabular-nums">{{ formatTHB(analyticsStore.summary.spent_month || 0) }}</span>
         </div>
         <router-link to="/analytics" class="pill-link">
           ดูสถิติ
@@ -1122,6 +1162,10 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   color: var(--primary-color);
 }
 
+.pill-icon {
+  color: var(--text-muted);
+}
+
 .pill-link {
   font-size: 0.775rem;
   color: var(--primary-color);
@@ -1130,22 +1174,108 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   align-items: center;
   gap: 0.25rem;
+  min-height: 44px;
 }
 
-/* Error state */
-.state-card {
+.cta-title-row {
   display: flex;
   align-items: center;
+  gap: 0.35rem;
+}
+
+.section-title-left {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.section-title-text {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+}
+
+/* Error & Offline State Cards */
+.state-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   padding: 1rem;
   border-radius: var(--border-radius);
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--surface-border);
+}
+
+.state-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.state-row-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1;
+  min-width: 200px;
+}
+
+.state-text {
+  flex: 1;
+}
+
+.state-icon-coral {
+  color: var(--warning-coral);
+  font-size: 1.35rem;
+  flex-shrink: 0;
+}
+
+.state-icon-mango {
+  color: var(--mango-dark);
+  font-size: 1.35rem;
+  flex-shrink: 0;
+}
+
+.state-title-coral {
+  margin: 0;
+  font-weight: 700;
+  color: var(--warning-coral);
+  font-size: 0.92rem;
+}
+
+.state-title-mango {
+  margin: 0;
+  font-weight: 700;
+  color: var(--mango-dark);
+  font-size: 0.92rem;
+}
+
+.state-title-main {
+  margin: 0;
+  font-weight: 700;
+  color: var(--text-main);
+  font-size: 0.95rem;
+}
+
+.state-sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
 .error-card {
   border-color: rgba(220, 38, 38, 0.4);
   background: var(--warning-coral-light);
+}
+
+.offline-banner {
+  border-color: rgba(229, 169, 60, 0.45);
+  background: var(--mango-light);
 }
 
 /* Skeletons */
@@ -1155,14 +1285,9 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   gap: 1rem;
 }
 
-.skeleton-card {
-  background: #e2e8f0;
-  border-radius: var(--border-radius-lg);
-  animation: pulse 1.5s infinite;
-}
-
 .skeleton-budget-card {
   height: 180px;
+  border-radius: var(--border-radius-lg);
 }
 
 .skeleton-actions {
@@ -1172,19 +1297,12 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 
 .skeleton-btn {
   flex: 1;
-  height: 56px;
-  background: #e2e8f0;
+  height: 60px;
   border-radius: var(--border-radius);
-  animation: pulse 1.5s infinite;
 }
 
 .skeleton-list-card {
   height: 150px;
-}
-
-@keyframes pulse {
-  0% { opacity: 0.6; }
-  50% { opacity: 1; }
-  100% { opacity: 0.6; }
+  border-radius: var(--border-radius-lg);
 }
 </style>

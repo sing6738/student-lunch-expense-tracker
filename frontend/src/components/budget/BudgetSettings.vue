@@ -1,55 +1,211 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useBudgetStore } from '@/stores/budget'
 import InputNumber from 'primevue/inputnumber'
+import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 
 const budgetStore = useBudgetStore()
 const toast = useToast()
 
-const dailyBudget = ref(budgetStore.summary?.daily_budget || 0)
-const loading = ref(false)
+const dailyBudget = ref<number>(budgetStore.summary?.daily_budget ?? 0)
+const saving = ref(false)
+
+const PRESETS = [50, 60, 80, 100, 120, 150]
+
+watch(
+  () => budgetStore.summary?.daily_budget,
+  (val) => {
+    if (val !== undefined && val !== null) {
+      dailyBudget.value = val
+    }
+  },
+  { immediate: true }
+)
 
 async function saveBudget() {
-  loading.value = true
+  if (dailyBudget.value === null || dailyBudget.value < 0) {
+    toast.add({
+      severity: 'warn',
+      summary: 'ข้อมูลไม่ถูกต้อง',
+      detail: 'กรุณาระบุงบประมาณที่มากกว่าหรือเท่ากับ 0 บาท',
+      life: 3000
+    })
+    return
+  }
+
+  saving.value = true
   try {
-    // TODO: Call API to update budget
-    // await budgetStore.updateBudget(dailyBudget.value)
-    toast.add({ severity: 'success', summary: 'สำเร็จ', detail: 'อัปเดตงบประมาณเรียบร้อย', life: 3000 })
-  } catch (err) {
-    toast.add({ severity: 'error', summary: 'ข้อผิดพลาด', detail: 'ไม่สามารถอัปเดตงบประมาณได้', life: 3000 })
+    await budgetStore.updateBudget(dailyBudget.value)
+    toast.add({
+      severity: 'success',
+      summary: 'บันทึกสำเร็จ',
+      detail: 'อัปเดตงบประมาณรายวันเรียบร้อยแล้ว',
+      life: 3000
+    })
+  } catch (err: any) {
+    toast.add({
+      severity: 'error',
+      summary: 'ข้อผิดพลาด',
+      detail: err?.response?.data?.error?.message || 'ไม่สามารถอัปเดตงบประมาณได้',
+      life: 3000
+    })
   } finally {
-    loading.value = false
+    saving.value = false
   }
 }
 </script>
 
 <template>
   <div class="budget-settings">
-    <h3>ตั้งค่างบประมาณ</h3>
-    <div class="field">
-      <label>งบประมาณรายวัน (บาท)</label>
-      <InputNumber v-model="dailyBudget" :min="0" :step="10" class="p-fluid" />
+    <div class="settings-header">
+      <div class="icon-badge">
+        <i class="pi pi-sliders-h"></i>
+      </div>
+      <div>
+        <h3 class="settings-title">ตั้งค่างบประมาณรายวัน</h3>
+        <p class="settings-sub">กำหนดเป้าหมายค่าอาหารและเครื่องดื่มต่อวัน</p>
+      </div>
     </div>
-    <button class="p-button p-button-primary" @click="saveBudget" :disabled="loading">
-      บันทึกการตั้งค่า
-    </button>
+
+    <div class="presets-section">
+      <span class="presets-label">เลือกด่วน:</span>
+      <div class="presets-row">
+        <button
+          v-for="amount in PRESETS"
+          :key="amount"
+          type="button"
+          class="preset-chip"
+          :class="{ active: dailyBudget === amount }"
+          @click="dailyBudget = amount"
+        >
+          ฿{{ amount }}
+        </button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="daily-budget-input">งบประมาณรายวัน (บาท)</label>
+      <InputNumber
+        id="daily-budget-input"
+        v-model="dailyBudget"
+        :min="0"
+        :step="10"
+        suffix=" บาท"
+        fluid
+      />
+    </div>
+
+    <Button
+      label="บันทึกการตั้งค่า"
+      icon="pi pi-check"
+      :loading="saving"
+      class="save-btn"
+      @click="saveBudget"
+    />
   </div>
 </template>
 
 <style scoped>
 .budget-settings {
-  background: var(--surface-color);
+  background: var(--surface-card);
   padding: 1.5rem;
-  border-radius: var(--border-radius);
+  border-radius: var(--border-radius-lg);
   border: 1px solid var(--surface-border);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
 }
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.icon-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--border-radius-sm);
+  background: var(--primary-light);
+  color: var(--primary-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.settings-sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.presets-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.presets-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.preset-chip {
+  min-height: 38px;
+  padding: 0.35rem 0.85rem;
+  border-radius: var(--border-radius-full);
+  border: 1px solid var(--surface-border);
+  background: var(--surface-ground);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.825rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.preset-chip:hover {
+  border-color: var(--primary-color);
+  background: var(--primary-light);
+}
+
+.preset-chip.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+}
+
 .field {
-  margin-bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
 }
-label {
-  display: block;
-  margin-bottom: 0.5rem;
-  font-weight: 500;
+
+.field label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.save-btn {
+  width: 100%;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useBudgetStore } from '@/stores/budget'
@@ -7,6 +7,7 @@ import { useExpensesStore } from '@/stores/expenses'
 import { useFormat } from '@/composables/useFormat'
 import type { Menu } from '@/types/restaurant'
 import Button from 'primevue/button'
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 
 const router = useRouter()
 const { formatTHB } = useFormat()
@@ -214,6 +215,26 @@ const prefersReducedMotion = () => {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+let spinTimer: ReturnType<typeof setInterval> | null = null
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && showAllMatchingModal.value) {
+    showAllMatchingModal.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (spinTimer) {
+    clearInterval(spinTimer)
+    spinTimer = null
+  }
+})
+
 // Random draw interaction
 function spinRoulette() {
   if (eligibleMenus.value.length === 0 || isSpinning.value) return
@@ -234,13 +255,17 @@ function spinRoulette() {
   const totalSteps = 16
   const interval = 80
 
-  const timer = setInterval(() => {
+  if (spinTimer) clearInterval(spinTimer)
+  spinTimer = setInterval(() => {
     step++
     const randomIndex = Math.floor(Math.random() * pool.length)
     tickerMenu.value = pool[randomIndex]
 
     if (step >= totalSteps) {
-      clearInterval(timer)
+      if (spinTimer) {
+        clearInterval(spinTimer)
+        spinTimer = null
+      }
       isSpinning.value = false
       selectedResult.value = pool[Math.floor(Math.random() * pool.length)]
       tickerMenu.value = null
@@ -306,10 +331,7 @@ function getCategoryIcon(name: string) {
     </div>
 
     <!-- 2. Loading State -->
-    <div v-else-if="loading" class="loading-state">
-      <i class="pi pi-spin pi-spinner text-3xl text-primary"></i>
-      <p class="mt-3 text-muted">กำลังเตรียมเมนูอาหารในโรงเรียน...</p>
-    </div>
+    <LoadingSpinner v-else-if="loading" label="กำลังเตรียมเมนูอาหารในโรงเรียน..." />
 
     <!-- 3. Genuine Empty State: No restaurants or menus in database -->
     <div v-else-if="allMenus.length === 0" class="empty-state-card">
@@ -1182,15 +1204,18 @@ function getCategoryIcon(name: string) {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
   z-index: 100;
   display: flex;
   align-items: flex-end;
+  justify-content: center;
 }
 
 .modal-sheet {
-  background: #ffffff;
+  background: var(--surface-card);
   width: 100%;
+  max-width: 540px;
   max-height: 80vh;
   border-radius: 20px 20px 0 0;
   padding: 1.25rem;
@@ -1198,6 +1223,19 @@ function getCategoryIcon(name: string) {
   display: flex;
   flex-direction: column;
   animation: slideUp 0.25s ease-out;
+}
+
+@media (min-width: 640px) {
+  .modal-overlay {
+    align-items: center;
+    padding: 1rem;
+  }
+
+  .modal-sheet {
+    border-radius: var(--border-radius-lg);
+    padding-bottom: 1.25rem;
+    box-shadow: var(--shadow-lg);
+  }
 }
 
 .sheet-top {

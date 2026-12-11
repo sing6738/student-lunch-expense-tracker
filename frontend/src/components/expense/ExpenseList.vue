@@ -9,6 +9,7 @@ interface Props {
   loading?: boolean
   emptyTitle?: string
   emptyMessage?: string
+  emptyActionLabel?: string
   onEdit?: (expense: Expense) => void
   onDelete?: (expense: Expense) => void
   showActions?: boolean
@@ -17,22 +18,30 @@ interface Props {
 withDefaults(defineProps<Props>(), {
   loading: false,
   emptyTitle: 'ยังไม่มีรายจ่าย',
-  emptyMessage: 'เริ่มบันทึกรายจ่ายวันนี้ได้เลย',
+  emptyMessage: 'เริ่มบันทึกรายจ่ายมื้อเที่ยงวันนี้ได้เลย',
+  emptyActionLabel: 'เพิ่มรายจ่ายแรก',
   showActions: true,
 })
+
+const emit = defineEmits<{
+  'add-new': []
+  edit: [expense: Expense]
+  delete: [expense: Expense]
+}>()
 </script>
 
 <template>
   <div class="expense-list">
-    <LoadingSpinner v-if="loading" :size="32" />
+    <LoadingSpinner v-if="loading" :size="36" label="กำลังโหลดรายการ..." />
 
-    <div v-else-if="expenses.length === 0" class="empty-container">
+    <div v-else-if="expenses.length === 0" class="empty-container app-card">
       <EmptyState
+        icon="pi pi-receipt"
         :title="emptyTitle"
         :message="emptyMessage"
-        action-label="เพิ่มรายจ่ายแรก"
+        :action-label="emptyActionLabel"
         action-icon="pi pi-plus"
-        @action="$emit('add-new')"
+        :on-action="() => emit('add-new')"
       />
     </div>
 
@@ -42,8 +51,10 @@ withDefaults(defineProps<Props>(), {
         :key="expense.id"
         :expense="expense"
         :show-actions="showActions"
-        @edit="onEdit"
-        @delete="onDelete"
+        :on-edit="onEdit"
+        :on-delete="onDelete"
+        @edit="emit('edit', $event)"
+        @delete="emit('delete', $event)"
       />
     </div>
   </div>
@@ -53,12 +64,14 @@ withDefaults(defineProps<Props>(), {
 .expense-list {
   width: 100%;
 }
+
 .expense-cards {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
 }
+
 .empty-container {
-  padding: 2rem 0;
+  padding: 1rem;
 }
 </style>

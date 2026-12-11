@@ -8,7 +8,7 @@ const authStore = useAuthStore()
   <nav v-if="authStore.isAuthenticated" class="mobile-nav-bar" aria-label="แถบนำทางล่าง">
     <div class="nav-content">
       <!-- 1. วันนี้ -->
-      <router-link to="/" class="nav-tab" active-class="tab-active" exact>
+      <router-link to="/" class="nav-tab" exact-active-class="tab-active">
         <div class="tab-icon-wrap">
           <i class="pi pi-home"></i>
         </div>
@@ -24,7 +24,12 @@ const authStore = useAuthStore()
       </router-link>
 
       <!-- 3. ปุ่มบันทึก (Center Floating Action Button) -->
-      <router-link to="/expenses/add" class="nav-fab" aria-label="บันทึกมื้อกลางวัน">
+      <router-link
+        to="/expenses/add"
+        class="nav-fab"
+        active-class="fab-active"
+        aria-label="บันทึกมื้อกลางวัน"
+      >
         <div class="fab-circle">
           <i class="pi pi-plus"></i>
         </div>
@@ -57,10 +62,12 @@ const authStore = useAuthStore()
   left: 0;
   right: 0;
   z-index: 45;
-  background-color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--surface-border);
-  box-shadow: 0 -3px 12px rgba(27, 77, 62, 0.08);
-  padding-bottom: max(0.4rem, env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -4px 16px rgba(27, 77, 62, 0.08);
+  padding-bottom: max(0.35rem, var(--safe-bottom));
 }
 
 @media (min-width: 768px) {
@@ -73,7 +80,7 @@ const authStore = useAuthStore()
   display: flex;
   justify-content: space-around;
   align-items: center;
-  height: 56px;
+  height: 58px;
   position: relative;
   max-width: 500px;
   margin: 0 auto;
@@ -90,40 +97,51 @@ const authStore = useAuthStore()
   flex: 1;
   height: 100%;
   min-height: 44px;
-  transition: all 0.15s ease;
+  transition: color var(--transition-fast);
   position: relative;
+  border-radius: var(--border-radius-sm);
 }
 
 .tab-icon-wrap {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 24px;
+  width: 40px;
+  height: 26px;
+  border-radius: var(--border-radius-full);
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .tab-icon-wrap i {
-  font-size: 1.2rem;
-  transition: transform 0.15s ease;
+  font-size: 1.15rem;
 }
 
 .tab-label {
   font-size: 0.68rem;
   font-weight: 500;
   margin-top: 2px;
-  line-height: 1;
+  line-height: 1.1;
 }
 
 .tab-active {
-  color: var(--primary-color) !important;
+  color: var(--primary-color);
   font-weight: 600;
 }
 
-.tab-active .tab-icon-wrap i {
-  transform: scale(1.15);
+.tab-active .tab-icon-wrap {
+  background-color: var(--primary-light);
+}
+
+.tab-active .tab-label {
+  font-weight: 700;
 }
 
 .roulette-tab.tab-active {
-  color: var(--mango-dark) !important;
+  color: var(--mango-dark);
+}
+
+.roulette-tab.tab-active .tab-icon-wrap {
+  background-color: var(--mango-light);
 }
 
 /* Center FAB */
@@ -133,7 +151,7 @@ const authStore = useAuthStore()
   align-items: center;
   justify-content: center;
   text-decoration: none;
-  margin-top: -24px;
+  margin-top: -22px;
   flex: 1;
   position: relative;
   min-height: 44px;
@@ -143,23 +161,28 @@ const authStore = useAuthStore()
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary-color) 0%, #2D6A53 100%);
+  background-color: var(--primary-color);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 14px rgba(27, 77, 62, 0.4);
+  box-shadow: 0 4px 14px rgba(27, 77, 62, 0.35);
   border: 3px solid #ffffff;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .fab-circle i {
-  font-size: 1.35rem;
-  font-weight: bold;
+  font-size: 1.3rem;
+  font-weight: 700;
 }
 
 .nav-fab:active .fab-circle {
   transform: scale(0.92);
+}
+
+.fab-active .fab-circle {
+  background-color: var(--primary-color-hover);
+  box-shadow: 0 6px 18px rgba(27, 77, 62, 0.45);
 }
 
 .fab-label {
@@ -167,5 +190,6 @@ const authStore = useAuthStore()
   font-weight: 600;
   color: var(--primary-color);
   margin-top: 2px;
+  line-height: 1.1;
 }
 </style>

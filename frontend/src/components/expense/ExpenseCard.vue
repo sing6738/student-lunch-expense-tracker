@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { formatTHB } from '@/utils/currency'
 import { formatDateShortTH } from '@/utils/date'
 import { EXPENSE_CATEGORIES, CATEGORY_COLORS } from '@/utils/constants'
 import type { Expense } from '@/types/expense'
+import Button from 'primevue/button'
 
 interface Props {
   expense: Expense
@@ -15,103 +17,185 @@ const props = withDefaults(defineProps<Props>(), {
   showActions: true,
 })
 
-const categoryInfo = EXPENSE_CATEGORIES.find(c => c.value === props.expense.category)
-const categoryColor = categoryInfo ? CATEGORY_COLORS[props.expense.category] : '#9E9E9E'
+const emit = defineEmits<{
+  edit: [expense: Expense]
+  delete: [expense: Expense]
+}>()
+
+const categoryInfo = computed(() =>
+  EXPENSE_CATEGORIES.find(c => c.value === props.expense.category)
+)
+
+const categoryColor = computed(() =>
+  categoryInfo.value ? CATEGORY_COLORS[props.expense.category] : '#64748B'
+)
+
+function getCategoryEmoji(cat?: string): string {
+  switch (cat) {
+    case 'rice': return '🍚'
+    case 'noodle': return '🍜'
+    case 'snack': return '🥪'
+    case 'drink': return '🧋'
+    case 'fruit': return '🍉'
+    default: return '🍴'
+  }
+}
+
+function handleEdit() {
+  if (props.onEdit) props.onEdit(props.expense)
+  emit('edit', props.expense)
+}
+
+function handleDelete() {
+  if (props.onDelete) props.onDelete(props.expense)
+  emit('delete', props.expense)
+}
 </script>
 
 <template>
-  <div class="expense-card">
+  <article class="expense-card app-card app-card--interactive">
     <div class="expense-header">
-      <div class="expense-category" :style="{ backgroundColor: categoryColor + '20', borderColor: categoryColor }">
-        <i :class="['pi', categoryInfo?.icon]" :style="{ color: categoryColor }" />
+      <div
+        class="expense-category"
+        :style="{ backgroundColor: categoryColor + '1A', borderColor: categoryColor + '66' }"
+        aria-hidden="true"
+      >
+        <span class="category-emoji">{{ getCategoryEmoji(expense.category) }}</span>
       </div>
+
       <div class="expense-meta">
-        <span class="expense-restaurant">{{ expense.restaurant?.name || 'ร้านไม่ทราบ' }}</span>
-        <span class="expense-menu">{{ expense.menu?.name || 'เมนูไม่ทราบ' }}</span>
+        <div class="expense-title-row">
+          <span class="expense-menu">{{ expense.menu?.name || 'มื้ออาหาร' }}</span>
+        </div>
+        <span class="expense-restaurant">{{ expense.restaurant?.name || 'ร้านไม่ระบุ' }}</span>
       </div>
-      <div class="expense-amount">{{ formatTHB(expense.amount) }}</div>
+
+      <div class="expense-amount tabular-nums">
+        {{ formatTHB(expense.amount) }}
+      </div>
     </div>
 
     <div class="expense-details">
-      <div class="expense-date">
-        <i class="pi pi-calendar" />
+      <span class="badge badge-neutral">
+        <i class="pi pi-tag" aria-hidden="true" />
+        {{ categoryInfo?.label || expense.category }}
+      </span>
+      <span class="expense-date">
+        <i class="pi pi-calendar" aria-hidden="true" />
         <span>{{ formatDateShortTH(expense.date) }}</span>
-      </div>
-      <div v-if="expense.note" class="expense-note">{{ expense.note }}</div>
+      </span>
+      <span v-if="expense.note" class="expense-note">
+        <i class="pi pi-comment" aria-hidden="true" />
+        <span>{{ expense.note }}</span>
+      </span>
     </div>
 
-    <div v-if="showActions && (onEdit || onDelete)" class="expense-actions">
-      <button v-if="onEdit" class="p-button p-button-text p-button-sm" @click="onEdit(expense)">
-        <i class="pi pi-pencil" /> แก้ไข
-      </button>
-      <button v-if="onDelete" class="p-button p-button-text p-button-sm p-button-danger" @click="onDelete(expense)">
-        <i class="pi pi-trash" /> ลบ
-      </button>
+    <div v-if="showActions" class="expense-actions">
+      <Button
+        label="แก้ไข"
+        icon="pi pi-pencil"
+        size="small"
+        text
+        @click="handleEdit"
+      />
+      <Button
+        label="ลบ"
+        icon="pi pi-trash"
+        size="small"
+        text
+        severity="danger"
+        @click="handleDelete"
+      />
     </div>
-  </div>
+  </article>
 </template>
 
 <style scoped>
 .expense-card {
-  background: var(--surface-color);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--border-radius);
-  padding: 1rem;
-  transition: box-shadow 0.2s, transform 0.2s;
+  padding: 1rem 1.1rem;
 }
-.expense-card:hover {
-  box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-  transform: translateY(-2px);
-}
+
 .expense-header {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.85rem;
   margin-bottom: 0.75rem;
 }
+
 .expense-category {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid;
+  border: 1.5px solid;
+  flex-shrink: 0;
 }
+
+.category-emoji {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
 .expense-meta {
   flex: 1;
+  min-width: 0;
 }
-.expense-restaurant {
-  display: block;
-  font-weight: 600;
-}
+
 .expense-menu {
   display: block;
-  font-size: 0.85rem;
-  color: #666;
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
+.expense-restaurant {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .expense-amount {
   font-weight: 700;
-  font-size: 1.1rem;
+  font-size: 1.125rem;
   color: var(--primary-color);
+  flex-shrink: 0;
 }
+
 .expense-details {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  font-size: 0.85rem;
-  color: #666;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
 }
-.expense-date, .expense-note {
-  display: flex;
+
+.expense-date,
+.expense-note {
+  display: inline-flex;
   align-items: center;
   gap: 0.35rem;
 }
+
+.expense-note {
+  max-width: 100%;
+  word-break: break-word;
+}
+
 .expense-actions {
   display: flex;
-  gap: 0.5rem;
-  margin-top: 1rem;
-  padding-top: 1rem;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--surface-border);
 }
 </style>

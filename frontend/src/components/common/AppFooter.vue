@@ -10,7 +10,7 @@
 <style scoped>
 .app-footer {
   text-align: center;
-  padding: 1.5rem 1rem;
+  padding: 1.35rem 1rem;
   color: var(--text-muted);
   font-size: 0.8rem;
   margin-top: auto;
@@ -26,13 +26,16 @@
 }
 
 .footer-content {
+  max-width: var(--container-max);
+  margin: 0 auto;
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .footer-copy {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text-main);
   margin: 0;
 }
@@ -40,5 +43,6 @@
 .footer-sub {
   margin: 0;
   font-size: 0.75rem;
+  color: var(--text-light);
 }
 </style>

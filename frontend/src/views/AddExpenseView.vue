@@ -169,14 +169,20 @@ function handleBackHome() {
     </div>
 
     <!-- Header bar -->
-    <div class="page-header">
-      <button type="button" class="back-link-btn" @click="router.back()">
-        <i class="pi pi-arrow-left"></i>
-      </button>
-      <div>
-        <h1 class="page-title">บันทึกมื้อกลางวัน</h1>
-        <p class="page-sub">บันทึกง่าย รวดเร็วในไม่กี่วินาที</p>
+    <div class="page-header-row">
+      <div class="page-header-left">
+        <button type="button" class="back-link-btn" aria-label="ย้อนกลับ" @click="router.back()">
+          <i class="pi pi-arrow-left"></i>
+        </button>
+        <div>
+          <h1 class="page-title">บันทึกมื้อกลางวัน</h1>
+          <p class="page-sub">บันทึกง่าย รวดเร็วในไม่กี่วินาที</p>
+        </div>
       </div>
+      <router-link to="/expenses/add-multi" class="multi-link-pill">
+        <i class="pi pi-list-check"></i>
+        <span>หลายรายการ</span>
+      </router-link>
     </div>
 
     <!-- Form Container -->
@@ -193,29 +199,63 @@ function handleBackHome() {
 
 <style scoped>
 .add-expense-page {
-  max-width: 600px;
+  max-width: 640px;
   margin: 0 auto;
 }
 
-.page-header {
+.page-header-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 1rem;
 }
 
+.page-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
 .back-link-btn {
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--surface-border);
   border-radius: 50%;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   color: var(--text-main);
   font-size: 1rem;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast);
+}
+
+.back-link-btn:hover {
+  background: var(--surface-hover);
+}
+
+.multi-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: var(--border-radius-full);
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  min-height: 44px;
+  transition: background-color var(--transition-fast);
+}
+
+.multi-link-pill:hover {
+  background: rgba(27, 77, 62, 0.14);
 }
 
 .page-title {

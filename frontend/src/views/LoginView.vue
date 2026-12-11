@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import InputText from 'primevue/inputtext'
@@ -16,22 +16,24 @@ const password = ref('')
 const loading = ref(false)
 const error = ref('')
 
+const justRegistered = computed(() => route.query.registered === 'true')
+
 const handleLogin = async () => {
-  if (!username.value || !password.value) {
-    error.value = 'กรุณากรอกข้อมูลให้ครบถ้วน'
+  if (!username.value.trim() || !password.value) {
+    error.value = 'กรุณากรอกชื่อผู้ใช้และรหัสผ่านให้ครบถ้วน'
     return
   }
-  
+
   loading.value = true
   error.value = ''
-  
+
   try {
-    const success = await authStore.login(username.value, password.value)
+    const success = await authStore.login(username.value.trim(), password.value)
     if (success) {
-      const redirect = route.query.redirect as string || '/'
+      const redirect = (route.query.redirect as string) || '/'
       router.push(redirect)
     } else {
-      error.value = authStore.error || 'เข้าสู่ระบบไม่สำเร็จ'
+      error.value = authStore.error || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'
     }
   } catch (e: any) {
     error.value = e.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ'
@@ -42,36 +44,167 @@ const handleLogin = async () => {
 </script>
 
 <template>
-  <div class="flex items-center justify-center min-h-screen bg-[#FAF8F5] p-4">
-    <div class="w-full max-w-md p-6 bg-white rounded-2xl shadow-sm border border-stone-200/80">
-      <div class="text-center mb-6">
-        <div class="w-12 h-12 mx-auto mb-3 rounded-2xl bg-emerald-800 text-amber-300 flex items-center justify-center text-2xl font-bold shadow-sm">
-          🍱
-        </div>
-        <h1 class="text-2xl font-bold text-emerald-950">เข้าสู่ระบบ</h1>
-        <p class="text-stone-500 mt-1 text-sm">เพื่อนคู่ใจมื้อเที่ยงของเด็ก ม.ปลาย</p>
+  <div class="auth-page">
+    <div class="auth-card app-card">
+      <div class="auth-header">
+        <div class="auth-logo" aria-hidden="true">🍱</div>
+        <h1 class="auth-title">เข้าสู่ระบบ</h1>
+        <p class="auth-subtitle">เพื่อนคู่ใจคุมงบมื้อเที่ยงของนักเรียน</p>
       </div>
 
-      <Message v-if="error" severity="error" class="mb-4" :closable="false">{{ error }}</Message>
+      <Message v-if="justRegistered && !error" severity="success" :closable="false" class="auth-message">
+        สมัครสมาชิกสำเร็จแล้ว! กรุณาเข้าสู่ระบบ
+      </Message>
 
-      <form @submit.prevent="handleLogin" class="flex flex-col gap-4">
-        <div class="flex flex-col gap-1">
-          <label for="username" class="text-sm font-medium text-stone-700">ชื่อผู้ใช้</label>
-          <InputText id="username" v-model="username" class="w-full" placeholder="ใส่ชื่อผู้ใช้" />
+      <Message v-if="error" severity="error" :closable="false" class="auth-message">
+        {{ error }}
+      </Message>
+
+      <form @submit.prevent="handleLogin" class="auth-form">
+        <div class="form-group">
+          <label for="username" class="form-label">ชื่อผู้ใช้</label>
+          <InputText
+            id="username"
+            v-model="username"
+            autocomplete="username"
+            placeholder="กรอกชื่อผู้ใช้ของคุณ"
+            class="auth-input"
+          />
         </div>
 
-        <div class="flex flex-col gap-1">
-          <label for="password" class="text-sm font-medium text-stone-700">รหัสผ่าน</label>
-          <Password id="password" v-model="password" :feedback="false" toggleMask class="w-full" inputClass="w-full" placeholder="ใส่รหัสผ่าน" />
+        <div class="form-group">
+          <label for="password" class="form-label">รหัสผ่าน</label>
+          <Password
+            id="password"
+            v-model="password"
+            :feedback="false"
+            toggleMask
+            autocomplete="current-password"
+            placeholder="กรอกรหัสผ่าน"
+            class="auth-password"
+            inputClass="auth-password-input"
+          />
         </div>
 
-        <Button type="submit" label="เข้าสู่ระบบ" :loading="loading" class="w-full mt-2" style="background-color: #1B4D3E; border-color: #1B4D3E;" />
-
-        <div class="text-center mt-4 text-sm text-stone-500">
-          ยังไม่มีบัญชี? 
-          <router-link to="/register" class="text-emerald-800 font-semibold hover:underline">สมัครสมาชิก</router-link>
-        </div>
+        <Button
+          type="submit"
+          label="เข้าสู่ระบบ"
+          icon="pi pi-sign-in"
+          :loading="loading"
+          class="auth-submit-btn"
+        />
       </form>
+
+      <div class="auth-footer">
+        <span>ยังไม่มีบัญชีใช่ไหม?</span>
+        <router-link to="/register" class="auth-link">สมัครสมาชิก</router-link>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.auth-page {
+  min-height: calc(100dvh - 140px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 0.5rem;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 2rem 1.5rem;
+  border-radius: var(--border-radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+@media (min-width: 640px) {
+  .auth-card {
+    padding: 2.25rem 2rem;
+  }
+}
+
+.auth-header {
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+
+.auth-logo {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 0.85rem;
+  border-radius: var(--border-radius);
+  background: var(--primary-color);
+  color: var(--mango-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.85rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.auth-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--primary-color);
+  margin: 0;
+}
+
+.auth-subtitle {
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  margin: 0.35rem 0 0;
+}
+
+.auth-message {
+  margin-bottom: 1rem;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.auth-input,
+.auth-password {
+  width: 100%;
+}
+
+.auth-password :deep(.p-inputtext),
+:deep(.auth-password-input) {
+  width: 100%;
+}
+
+.auth-submit-btn {
+  width: 100%;
+  margin-top: 0.35rem;
+  min-height: 46px;
+  font-size: 1rem;
+}
+
+.auth-footer {
+  margin-top: 1.5rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--surface-border);
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.auth-link {
+  color: var(--primary-color);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
+}
+</style>
