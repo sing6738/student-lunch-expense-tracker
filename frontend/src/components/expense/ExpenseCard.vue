@@ -4,6 +4,7 @@ import { formatTHB } from '@/utils/currency'
 import { formatDateShortTH } from '@/utils/date'
 import { EXPENSE_CATEGORIES, CATEGORY_COLORS } from '@/utils/constants'
 import type { Expense } from '@/types/expense'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import Button from 'primevue/button'
 
 interface Props {
@@ -27,19 +28,8 @@ const categoryInfo = computed(() =>
 )
 
 const categoryColor = computed(() =>
-  categoryInfo.value ? CATEGORY_COLORS[props.expense.category] : '#64748B'
+  categoryInfo.value ? CATEGORY_COLORS[props.expense.category] : CATEGORY_COLORS.other
 )
-
-function getCategoryEmoji(cat?: string): string {
-  switch (cat) {
-    case 'rice': return '🍚'
-    case 'noodle': return '🍜'
-    case 'snack': return '🥪'
-    case 'drink': return '🧋'
-    case 'fruit': return '🍉'
-    default: return '🍴'
-  }
-}
 
 function handleEdit() {
   if (props.onEdit) props.onEdit(props.expense)
@@ -57,10 +47,10 @@ function handleDelete() {
     <div class="expense-header">
       <div
         class="expense-category"
-        :style="{ backgroundColor: categoryColor + '1A', borderColor: categoryColor + '66' }"
+        :style="{ backgroundColor: categoryColor + '14', color: categoryColor }"
         aria-hidden="true"
       >
-        <span class="category-emoji">{{ getCategoryEmoji(expense.category) }}</span>
+        <CategoryIcon :name="expense.category || 'other'" :size="19" />
       </div>
 
       <div class="expense-meta">
@@ -123,19 +113,13 @@ function handleDelete() {
 }
 
 .expense-category {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid;
   flex-shrink: 0;
-}
-
-.category-emoji {
-  font-size: 1.25rem;
-  line-height: 1;
 }
 
 .expense-meta {
@@ -146,7 +130,7 @@ function handleDelete() {
 .expense-menu {
   display: block;
   font-weight: 700;
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   color: var(--text-main);
   white-space: nowrap;
   overflow: hidden;
@@ -164,7 +148,7 @@ function handleDelete() {
 
 .expense-amount {
   font-weight: 700;
-  font-size: 1.125rem;
+  font-size: 1.08rem;
   color: var(--primary-color);
   flex-shrink: 0;
 }
@@ -174,7 +158,7 @@ function handleDelete() {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.85rem;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
 }
 
@@ -194,8 +178,8 @@ function handleDelete() {
   display: flex;
   justify-content: flex-end;
   gap: 0.35rem;
-  margin-top: 0.85rem;
-  padding-top: 0.75rem;
+  margin-top: 0.8rem;
+  padding-top: 0.7rem;
   border-top: 1px solid var(--surface-border);
 }
 </style>

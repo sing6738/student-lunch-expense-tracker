@@ -4,9 +4,10 @@ import { useRouter } from 'vue-router'
 import { useExpensesStore } from '@/stores/expenses'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useBudgetStore } from '@/stores/budget'
-import { EXPENSE_CATEGORIES } from '@/utils/constants'
+import { EXPENSE_CATEGORIES, inferCategoryFromName } from '@/utils/constants'
 import { formatDateInput } from '@/utils/date'
 import { formatTHB } from '@/utils/currency'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import type { ExpenseCategory, ExpenseFormData } from '@/types/expense'
 import type { Menu } from '@/types/restaurant'
 import Select from 'primevue/select'
@@ -81,18 +82,7 @@ function onMenuChange(item: DraftItem, menuId: number | null) {
   if (!menu) return
 
   item.amount = menu.price
-  const n = menu.name.toLowerCase()
-  if (n.includes('ก๋วยเตี๋ยว') || n.includes('บะหมี่') || n.includes('เส้น') || n.includes('ราดหน้า')) {
-    item.category = 'noodle'
-  } else if (n.includes('น้ำ') || n.includes('ชา') || n.includes('กาแฟ') || n.includes('นม')) {
-    item.category = 'drink'
-  } else if (n.includes('ผลไม้') || n.includes('แตงโม') || n.includes('มะม่วง')) {
-    item.category = 'fruit'
-  } else if (n.includes('ขนม') || n.includes('ลูกชิ้น') || n.includes('ไส้กรอก') || n.includes('ปัง')) {
-    item.category = 'snack'
-  } else {
-    item.category = 'rice'
-  }
+  item.category = inferCategoryFromName(menu.name)
 }
 
 function addRow() {
@@ -107,9 +97,11 @@ function removeRow(index: number) {
 const totalAmount = computed(() =>
   items.value.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
 )
+const animatedTotalAmount = useAnimatedNumber(totalAmount, { duration: 300 })
 
 const currentRemaining = computed(() => budgetStore.summary?.remaining_today ?? 0)
 const projectedRemaining = computed(() => currentRemaining.value - totalAmount.value)
+const animatedProjectedRemaining = useAnimatedNumber(projectedRemaining, { duration: 300 })
 
 async function handleSubmit() {
   formError.value = ''
@@ -178,95 +170,97 @@ async function handleSubmit() {
       </div>
       <div class="batch-summary-pill">
         <span class="summary-label">รวมทั้งหมด ({{ items.length }} รายการ)</span>
-        <span class="summary-amount tabular-nums">{{ formatTHB(totalAmount) }}</span>
+        <span class="summary-amount tabular-nums">{{ formatTHB(animatedTotalAmount) }}</span>
       </div>
     </div>
 
     <form @submit.prevent="handleSubmit" class="items-list">
-      <div v-for="(item, index) in items" :key="item.key" class="app-card item-row-card">
-        <div class="item-row-header">
-          <span class="badge badge-primary">รายการที่ {{ index + 1 }}</span>
-          <Button
-            v-if="items.length > 1"
-            type="button"
-            icon="pi pi-trash"
-            label="ลบ"
-            size="small"
-            text
-            severity="danger"
-            @click="removeRow(index)"
-          />
-        </div>
-
-        <div class="item-grid">
-          <div class="form-group">
-            <label class="form-label">ร้านอาหาร *</label>
-            <Select
-              :modelValue="item.restaurant_id"
-              :options="restaurantsStore.activeRestaurants"
-              optionLabel="name"
-              optionValue="id"
-              placeholder="เลือกร้านอาหาร"
-              filter
-              filterBy="name"
-              class="full-control"
-              @update:modelValue="onRestaurantChange(item, $event)"
+      <TransitionGroup name="list-motion" tag="div" class="items-list-rows">
+        <div v-for="(item, index) in items" :key="item.key" class="app-card item-row-card">
+          <div class="item-row-header">
+            <span class="badge badge-primary">รายการที่ {{ index + 1 }}</span>
+            <Button
+              v-if="items.length > 1"
+              type="button"
+              icon="pi pi-trash"
+              label="ลบ"
+              size="small"
+              text
+              severity="danger"
+              @click="removeRow(index)"
             />
           </div>
 
-          <div class="form-group">
-            <label class="form-label">เมนู *</label>
-            <Select
-              :modelValue="item.menu_id"
-              :options="item.menus"
-              optionLabel="name"
-              optionValue="id"
-              :placeholder="item.restaurant_id ? 'เลือกเมนู' : 'เลือกร้านก่อน'"
-              :disabled="!item.restaurant_id || item.loadingMenus"
-              :loading="item.loadingMenus"
-              filter
-              filterBy="name"
-              class="full-control"
-              @update:modelValue="onMenuChange(item, $event)"
-            >
-              <template #option="{ option }">
-                <div class="menu-opt">
-                  <span>{{ option.name }}</span>
-                  <span class="menu-opt-price tabular-nums">{{ formatTHB(option.price) }}</span>
-                </div>
-              </template>
-            </Select>
+          <div class="item-grid">
+            <div class="form-group">
+              <label class="form-label">ร้านอาหาร *</label>
+              <Select
+                :modelValue="item.restaurant_id"
+                :options="restaurantsStore.activeRestaurants"
+                optionLabel="name"
+                optionValue="id"
+                placeholder="เลือกร้านอาหาร"
+                filter
+                filterBy="name"
+                class="full-control"
+                @update:modelValue="onRestaurantChange(item, $event)"
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">เมนู *</label>
+              <Select
+                :modelValue="item.menu_id"
+                :options="item.menus"
+                optionLabel="name"
+                optionValue="id"
+                :placeholder="item.restaurant_id ? 'เลือกเมนู' : 'เลือกร้านก่อน'"
+                :disabled="!item.restaurant_id || item.loadingMenus"
+                :loading="item.loadingMenus"
+                filter
+                filterBy="name"
+                class="full-control"
+                @update:modelValue="onMenuChange(item, $event)"
+              >
+                <template #option="{ option }">
+                  <div class="menu-opt">
+                    <span>{{ option.name }}</span>
+                    <span class="menu-opt-price tabular-nums">{{ formatTHB(option.price) }}</span>
+                  </div>
+                </template>
+              </Select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">จำนวนเงิน (บาท) *</label>
+              <InputNumber
+                v-model="item.amount"
+                :min="0"
+                :max="10000"
+                placeholder="0"
+                class="full-control"
+                inputClass="full-control tabular-nums"
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">หมวดหมู่</label>
+              <Select
+                v-model="item.category"
+                :options="EXPENSE_CATEGORIES"
+                optionLabel="label"
+                optionValue="value"
+                class="full-control"
+              />
+            </div>
           </div>
 
-          <div class="form-group">
-            <label class="form-label">จำนวนเงิน (บาท) *</label>
-            <InputNumber
-              v-model="item.amount"
-              :min="0"
-              :max="10000"
-              placeholder="0"
-              class="full-control"
-              inputClass="full-control tabular-nums"
-            />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">หมวดหมู่</label>
-            <Select
-              v-model="item.category"
-              :options="EXPENSE_CATEGORIES"
-              optionLabel="label"
-              optionValue="value"
-              class="full-control"
-            />
+          <div class="form-group note-group">
+            <label class="form-label">โน้ตช่วยจำ (ถ้ามี)</label>
+            <InputText v-model="item.note" placeholder="เช่น เพิ่มไข่ดาว, หวานน้อย" class="full-control" />
           </div>
         </div>
-
-        <div class="form-group note-group">
-          <label class="form-label">โน้ตช่วยจำ (ถ้ามี)</label>
-          <InputText v-model="item.note" placeholder="เช่น เพิ่มไข่ดาว, หวานน้อย" class="full-control" />
-        </div>
-      </div>
+      </TransitionGroup>
 
       <Button
         type="button"
@@ -287,7 +281,7 @@ async function handleSubmit() {
             class="tabular-nums font-bold"
             :class="projectedRemaining < 0 ? 'text-danger' : 'text-primary'"
           >
-            {{ formatTHB(projectedRemaining) }}
+            {{ formatTHB(animatedProjectedRemaining) }}
           </span>
         </div>
       </div>
@@ -413,6 +407,12 @@ async function handleSubmit() {
 }
 
 .items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.items-list-rows {
   display: flex;
   flex-direction: column;
   gap: 1rem;

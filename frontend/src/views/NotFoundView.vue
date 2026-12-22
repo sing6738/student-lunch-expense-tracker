@@ -7,12 +7,14 @@ const router = useRouter()
 
 <template>
   <div class="not-found-page">
-    <div class="not-found-card app-card">
-      <div class="not-found-badge" aria-hidden="true">🍽️</div>
-      <span class="badge badge-mango">404 Not Found</span>
+    <div class="not-found-card app-card stagger-enter">
+      <div class="not-found-badge" aria-hidden="true">
+        <i class="pi pi-compass"></i>
+      </div>
+      <span class="badge badge-neutral">404 Not Found</span>
       <h1 class="not-found-title">ไม่พบหน้าที่คุณต้องการ</h1>
       <p class="not-found-desc">
-        หน้านี้อาจถูกย้าย ลบออก หรือพิมพ์ลิงก์ไม่ถูกต้อง กลับไปหน้าหลักเพื่อบันทึกมื้อเที่ยงกันต่อดีกว่า
+        หน้านี้อาจถูกย้าย ลบออก หรือลิงก์ไม่ถูกต้อง กรุณากลับไปยังหน้าหลักเพื่อใช้งานต่อ
       </p>
       <div class="not-found-actions">
         <Button
@@ -53,14 +55,15 @@ const router = useRouter()
 }
 
 .not-found-badge {
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
   background: var(--primary-light);
+  color: var(--primary-color);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 2.25rem;
+  font-size: 1.85rem;
   margin-bottom: 0.25rem;
 }
 

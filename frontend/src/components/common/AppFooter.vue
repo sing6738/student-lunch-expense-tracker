@@ -1,7 +1,16 @@
+<script setup lang="ts">
+import BrandMark from '@/components/common/BrandMark.vue'
+</script>
+
 <template>
   <footer class="app-footer">
     <div class="footer-content">
-      <p class="footer-copy">🍱 LunchTrack • เพื่อนคู่ใจมื้อเที่ยงนักเรียน</p>
+      <div class="footer-brand">
+        <BrandMark :size="16" class="footer-logo" />
+        <span class="footer-title">LunchTrack</span>
+        <span class="footer-sep" aria-hidden="true">|</span>
+        <span class="footer-desc">ระบบบันทึกรายจ่ายและวางแผนงบอาหารกลางวัน</span>
+      </div>
       <p class="footer-sub">&copy; 2026 Student Lunch Expense Tracker</p>
     </div>
   </footer>
@@ -9,8 +18,7 @@
 
 <style scoped>
 .app-footer {
-  text-align: center;
-  padding: 1.35rem 1rem;
+  padding: 1.25rem 1.25rem;
   color: var(--text-muted);
   font-size: 0.8rem;
   margin-top: auto;
@@ -31,13 +39,30 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.75rem;
+}
+
+.footer-brand {
+  display: flex;
+  align-items: center;
   gap: 0.5rem;
 }
 
-.footer-copy {
-  font-weight: 600;
+.footer-logo {
+  color: var(--primary-color);
+}
+
+.footer-title {
+  font-weight: 700;
   color: var(--text-main);
-  margin: 0;
+}
+
+.footer-sep {
+  color: var(--surface-border-strong);
+}
+
+.footer-desc {
+  color: var(--text-muted);
 }
 
 .footer-sub {

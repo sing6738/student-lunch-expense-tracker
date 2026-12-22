@@ -16,7 +16,7 @@ withDefaults(defineProps<Props>(), {
   <div class="loading-container" :class="{ 'loading-fullscreen': fullscreen }" role="status" aria-live="polite">
     <ProgressSpinner
       :style="{ width: size + 'px', height: size + 'px' }"
-      :strokeWidth="4"
+      strokeWidth="4"
       aria-label="กำลังโหลด"
     />
     <p v-if="label" class="loading-label">{{ label }}</p>

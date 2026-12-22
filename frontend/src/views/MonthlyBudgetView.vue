@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useMonthlyBudgetStore } from '@/stores/monthlyBudget'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Button from 'primevue/button'
@@ -56,11 +57,13 @@ const totalFixed = computed(() => {
 const remainingForVariable = computed(() => {
   return (form.value.monthly_income || 0) - totalFixed.value
 })
+const animatedRemainingForVariable = useAnimatedNumber(remainingForVariable, { duration: 360 })
 
 const suggestedDaily = computed(() => {
   if (remainingForVariable.value <= 0) return 0
   return Math.floor(remainingForVariable.value / daysInSelectedMonth.value)
 })
+const animatedSuggestedDaily = useAnimatedNumber(suggestedDaily, { duration: 360 })
 
 async function loadMonthBudget() {
   try {
@@ -191,15 +194,15 @@ onMounted(() => {
           </div>
           <div class="preview-item highlight">
             <span class="p-label">งบกินอยู่คงเหลือ</span>
-            <strong class="p-val" :class="remainingForVariable < 0 ? 'text-coral' : 'text-emerald'">
-              {{ formatTHB(remainingForVariable) }}
+            <strong class="p-val tabular-nums" :class="remainingForVariable < 0 ? 'text-coral' : 'text-emerald'">
+              {{ formatTHB(animatedRemainingForVariable) }}
             </strong>
           </div>
         </div>
         <div class="daily-suggestion">
-          <i class="pi pi-lightbulb"></i>
+          <i class="pi pi-info-circle" aria-hidden="true"></i>
           <span>
-            เฉลี่ยงบกินอยู่ได้ประมาณ <strong>{{ formatTHB(suggestedDaily) }} / วัน</strong>
+            เฉลี่ยงบกินอยู่ได้ประมาณ <strong class="tabular-nums">{{ formatTHB(animatedSuggestedDaily) }} / วัน</strong>
             ({{ daysInSelectedMonth }} วัน)
           </span>
         </div>

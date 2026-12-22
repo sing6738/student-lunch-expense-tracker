@@ -45,7 +45,7 @@ const emit = defineEmits<{
       />
     </div>
 
-    <div v-else class="expense-cards">
+    <TransitionGroup v-else name="list-motion" tag="div" class="expense-cards">
       <ExpenseCard
         v-for="expense in expenses"
         :key="expense.id"
@@ -56,7 +56,7 @@ const emit = defineEmits<{
         @edit="emit('edit', $event)"
         @delete="emit('delete', $event)"
       />
-    </div>
+    </TransitionGroup>
   </div>
 </template>
 

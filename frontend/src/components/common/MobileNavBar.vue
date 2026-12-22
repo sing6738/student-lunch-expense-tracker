@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useAuthStore } from '@/stores/auth'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 
 const authStore = useAuthStore()
 </script>
@@ -10,7 +11,7 @@ const authStore = useAuthStore()
       <!-- 1. วันนี้ -->
       <router-link to="/" class="nav-tab" exact-active-class="tab-active">
         <div class="tab-icon-wrap">
-          <i class="pi pi-home"></i>
+          <i class="pi pi-home" aria-hidden="true"></i>
         </div>
         <span class="tab-label">วันนี้</span>
       </router-link>
@@ -18,12 +19,12 @@ const authStore = useAuthStore()
       <!-- 2. ประวัติ -->
       <router-link to="/history" class="nav-tab" active-class="tab-active">
         <div class="tab-icon-wrap">
-          <i class="pi pi-history"></i>
+          <i class="pi pi-history" aria-hidden="true"></i>
         </div>
         <span class="tab-label">ประวัติ</span>
       </router-link>
 
-      <!-- 3. ปุ่มบันทึก (Center Floating Action Button) -->
+      <!-- 3. ปุ่มบันทึก (Center Action) -->
       <router-link
         to="/expenses/add"
         class="nav-fab"
@@ -31,23 +32,23 @@ const authStore = useAuthStore()
         aria-label="บันทึกมื้อกลางวัน"
       >
         <div class="fab-circle">
-          <i class="pi pi-plus"></i>
+          <i class="pi pi-plus" aria-hidden="true"></i>
         </div>
         <span class="fab-label">บันทึก</span>
       </router-link>
 
-      <!-- 4. กินอะไรดี? (Roulette) -->
-      <router-link to="/what-to-eat" class="nav-tab roulette-tab" active-class="tab-active">
+      <!-- 4. สุ่มเมนู -->
+      <router-link to="/what-to-eat" class="nav-tab" active-class="tab-active">
         <div class="tab-icon-wrap">
-          <i class="pi pi-sparkles"></i>
+          <CategoryIcon name="shuffle" :size="18" />
         </div>
-        <span class="tab-label">กินอะไรดี</span>
+        <span class="tab-label">สุ่มเมนู</span>
       </router-link>
 
       <!-- 5. สถิติ -->
       <router-link to="/analytics" class="nav-tab" active-class="tab-active">
         <div class="tab-icon-wrap">
-          <i class="pi pi-chart-bar"></i>
+          <i class="pi pi-chart-bar" aria-hidden="true"></i>
         </div>
         <span class="tab-label">สถิติ</span>
       </router-link>
@@ -62,11 +63,11 @@ const authStore = useAuthStore()
   left: 0;
   right: 0;
   z-index: 45;
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--surface-border);
-  box-shadow: 0 -4px 16px rgba(27, 77, 62, 0.08);
+  box-shadow: 0 -4px 16px rgba(18, 28, 24, 0.05);
   padding-bottom: max(0.35rem, var(--safe-bottom));
 }
 
@@ -106,21 +107,25 @@ const authStore = useAuthStore()
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
+  width: 42px;
   height: 26px;
   border-radius: var(--border-radius-full);
-  transition: background-color var(--transition-fast), transform var(--transition-fast);
+  transition: background-color var(--transition-fast), transform var(--duration-fast) var(--ease-out-quart);
 }
 
 .tab-icon-wrap i {
-  font-size: 1.15rem;
+  font-size: 1.1rem;
 }
 
 .tab-label {
   font-size: 0.68rem;
   font-weight: 500;
   margin-top: 2px;
-  line-height: 1.1;
+  line-height: 1.15;
+}
+
+.nav-tab:active .tab-icon-wrap {
+  transform: scale(0.92);
 }
 
 .tab-active {
@@ -136,14 +141,6 @@ const authStore = useAuthStore()
   font-weight: 700;
 }
 
-.roulette-tab.tab-active {
-  color: var(--mango-dark);
-}
-
-.roulette-tab.tab-active .tab-icon-wrap {
-  background-color: var(--mango-light);
-}
-
 /* Center FAB */
 .nav-fab {
   display: flex;
@@ -151,38 +148,41 @@ const authStore = useAuthStore()
   align-items: center;
   justify-content: center;
   text-decoration: none;
-  margin-top: -22px;
+  margin-top: -20px;
   flex: 1;
   position: relative;
   min-height: 44px;
 }
 
 .fab-circle {
-  width: 48px;
-  height: 48px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   background-color: var(--primary-color);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 14px rgba(27, 77, 62, 0.35);
+  box-shadow: 0 4px 12px rgba(22, 62, 50, 0.28);
   border: 3px solid #ffffff;
-  transition: transform var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    transform var(--duration-fast) var(--ease-out-quart),
+    background-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .fab-circle i {
-  font-size: 1.3rem;
+  font-size: 1.2rem;
   font-weight: 700;
 }
 
 .nav-fab:active .fab-circle {
-  transform: scale(0.92);
+  transform: scale(0.94);
 }
 
 .fab-active .fab-circle {
   background-color: var(--primary-color-hover);
-  box-shadow: 0 6px 18px rgba(27, 77, 62, 0.45);
+  box-shadow: 0 6px 16px rgba(22, 62, 50, 0.36);
 }
 
 .fab-label {
@@ -190,6 +190,6 @@ const authStore = useAuthStore()
   font-weight: 600;
   color: var(--primary-color);
   margin-top: 2px;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 </style>

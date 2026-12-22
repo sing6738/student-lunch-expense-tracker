@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMonthlyBudgetStore } from '@/stores/monthlyBudget'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ProgressBar from 'primevue/progressbar'
@@ -26,6 +27,10 @@ const currentMonthLabel = computed(() => {
 })
 
 const summary = computed(() => monthlyBudgetStore.summary)
+const animatedRemainingBalance = useAnimatedNumber(
+  () => summary.value?.remaining_balance ?? 0,
+  { duration: 420 }
+)
 
 const variableUsedPercent = computed(() => {
   if (!summary.value || summary.value.remaining_for_variable <= 0) return 0
@@ -38,9 +43,9 @@ const variableUsedPercent = computed(() => {
 const isOver = computed(() => (summary.value?.remaining_balance ?? 0) < 0)
 
 const progressColor = computed(() => {
-  if (isOver.value || variableUsedPercent.value >= 90) return '#DC2626'
-  if (variableUsedPercent.value >= 70) return '#E5A93C'
-  return '#1B4D3E'
+  if (isOver.value || variableUsedPercent.value >= 90) return '#C8322B'
+  if (variableUsedPercent.value >= 70) return '#C28424'
+  return '#163E32'
 })
 
 async function loadSummary() {
@@ -124,20 +129,20 @@ onMounted(() => {
     <!-- Summary Dashboard -->
     <template v-else>
       <!-- Hero Balance Card -->
-      <div class="hero-card" :class="{ 'is-over': isOver }">
+      <div class="hero-card stagger-enter" :class="{ 'is-over': isOver }" style="--stagger: 0">
         <span class="hero-label">ยอดเงินคงเหลือสุทธิเดือนนี้</span>
-        <strong class="hero-amount">{{ formatTHB(summary.remaining_balance) }}</strong>
+        <strong class="hero-amount tabular-nums">{{ formatTHB(animatedRemainingBalance) }}</strong>
         <p class="hero-sub">
           <template v-if="isOver">
-            ใช้จ่ายเกินงบผันแปรไปแล้ว {{ formatTHB(Math.abs(summary.remaining_balance)) }}
+            ใช้จ่ายเกินงบผันแปรไปแล้ว <span class="tabular-nums">{{ formatTHB(Math.abs(summary.remaining_balance)) }}</span>
           </template>
           <template v-else>
-            จากงบกินอยู่ผันแปรทั้งหมด {{ formatTHB(summary.remaining_for_variable) }}
+            จากงบกินอยู่ผันแปรทั้งหมด <span class="tabular-nums">{{ formatTHB(summary.remaining_for_variable) }}</span>
           </template>
         </p>
 
         <div class="progress-wrap">
-          <div class="progress-meta">
+          <div class="progress-meta tabular-nums">
             <span>ใช้จ่ายผันแปรไปแล้ว {{ variableUsedPercent }}%</span>
             <span>{{ formatTHB(summary.total_spent_variable) }} / {{ formatTHB(summary.remaining_for_variable) }}</span>
           </div>
@@ -151,22 +156,22 @@ onMounted(() => {
       </div>
 
       <!-- Breakdown Grid -->
-      <div class="breakdown-grid">
+      <div class="breakdown-grid stagger-enter" style="--stagger: 1">
         <div class="b-card">
           <span class="b-label">รายรับทั้งหมด</span>
-          <strong class="b-val">{{ formatTHB(summary.total_income) }}</strong>
+          <strong class="b-val tabular-nums">{{ formatTHB(summary.total_income) }}</strong>
         </div>
         <div class="b-card">
           <span class="b-label">ค่าใช้จ่ายคงที่</span>
-          <strong class="b-val text-coral">- {{ formatTHB(summary.total_fixed) }}</strong>
+          <strong class="b-val text-coral tabular-nums">- {{ formatTHB(summary.total_fixed) }}</strong>
         </div>
         <div class="b-card">
           <span class="b-label">งบกินอยู่ (ผันแปร)</span>
-          <strong class="b-val text-emerald">{{ formatTHB(summary.remaining_for_variable) }}</strong>
+          <strong class="b-val text-emerald tabular-nums">{{ formatTHB(summary.remaining_for_variable) }}</strong>
         </div>
         <div class="b-card">
           <span class="b-label">ใช้จ่ายจริงเดือนนี้</span>
-          <strong class="b-val text-amber">{{ formatTHB(summary.total_spent_variable) }}</strong>
+          <strong class="b-val text-amber tabular-nums">{{ formatTHB(summary.total_spent_variable) }}</strong>
         </div>
       </div>
 

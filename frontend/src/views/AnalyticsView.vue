@@ -86,10 +86,10 @@ const averagePerDay7d = computed(() => {
     <!-- Main Content -->
     <template v-else>
       <!-- KPI Cards -->
-      <section class="kpi-grid" aria-label="สรุปยอดใช้จ่าย">
+      <section class="kpi-grid stagger-enter" style="--stagger: 0" aria-label="สรุปยอดใช้จ่าย">
         <div class="kpi-card">
           <span class="kpi-label">ใช้จ่ายวันนี้</span>
-          <strong class="kpi-value primary">
+          <strong class="kpi-value primary tabular-nums">
             {{ formatTHB(analyticsStore.summary?.spent_today ?? 0) }}
           </strong>
           <span class="kpi-hint">ยอดรวมเฉพาะวันนี้</span>
@@ -97,7 +97,7 @@ const averagePerDay7d = computed(() => {
 
         <div class="kpi-card">
           <span class="kpi-label">ใช้จ่ายเดือนนี้</span>
-          <strong class="kpi-value">
+          <strong class="kpi-value tabular-nums">
             {{ formatTHB(analyticsStore.summary?.spent_month ?? 0) }}
           </strong>
           <span class="kpi-hint">ตั้งแต่ต้นเดือนจนถึงวันนี้</span>
@@ -105,7 +105,7 @@ const averagePerDay7d = computed(() => {
 
         <div class="kpi-card">
           <span class="kpi-label">เฉลี่ย 7 วันล่าสุด</span>
-          <strong class="kpi-value accent">
+          <strong class="kpi-value accent tabular-nums">
             {{ formatTHB(averagePerDay7d) }}
           </strong>
           <span class="kpi-hint">ทั้งหมด {{ formatNumberTH(analyticsStore.summary?.total_expenses ?? 0) }} รายการ</span>
@@ -113,7 +113,7 @@ const averagePerDay7d = computed(() => {
       </section>
 
       <!-- Charts Grid -->
-      <section class="charts-grid">
+      <section class="charts-grid stagger-enter" style="--stagger: 1">
         <div class="panel-card">
           <div class="panel-header">
             <div>
@@ -143,8 +143,8 @@ const averagePerDay7d = computed(() => {
                 <span class="cat-name">{{ item.label }}</span>
               </div>
               <div class="cat-right">
-                <span class="cat-pct">{{ item.percent }}%</span>
-                <strong class="cat-amt">{{ formatTHB(item.amount) }}</strong>
+                <span class="cat-pct tabular-nums">{{ item.percent }}%</span>
+                <strong class="cat-amt tabular-nums">{{ formatTHB(item.amount) }}</strong>
               </div>
             </div>
           </div>
@@ -152,7 +152,7 @@ const averagePerDay7d = computed(() => {
       </section>
 
       <!-- 30-Day Calendar Heatmap -->
-      <section class="panel-card">
+      <section class="panel-card stagger-enter" style="--stagger: 2">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">ปฏิทินรายจ่าย 30 วันล่าสุด</h2>

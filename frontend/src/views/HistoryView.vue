@@ -175,13 +175,17 @@ function goToPage(nextPage: number) {
       </div>
     </header>
 
-    <!-- Filters (Collapsible on mobile, always accessible) -->
-    <div v-show="showFilters" class="filters-panel">
-      <ExpenseFilters
-        v-model="filters"
-        @search="handleSearch"
-        @reset="handleReset"
-      />
+    <!-- Filters (Smooth CSS grid disclosure) -->
+    <div class="collapse-wrapper" :class="{ 'is-open': showFilters }" :aria-hidden="!showFilters">
+      <div class="collapse-inner">
+        <div class="filters-panel">
+          <ExpenseFilters
+            v-model="filters"
+            @search="handleSearch"
+            @reset="handleReset"
+          />
+        </div>
+      </div>
     </div>
 
     <!-- Summary Strip -->

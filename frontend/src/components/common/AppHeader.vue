@@ -3,6 +3,8 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useExpensesStore } from '@/stores/expenses'
 import { useRouter, useRoute } from 'vue-router'
+import BrandMark from '@/components/common/BrandMark.vue'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 
 const authStore = useAuthStore()
 const expensesStore = useExpensesStore()
@@ -76,10 +78,12 @@ function handleSync() {
   <header class="app-header">
     <div class="header-container">
       <router-link to="/" class="logo-link">
-        <div class="logo-icon" aria-hidden="true">🍱</div>
+        <div class="logo-mark" aria-hidden="true">
+          <BrandMark :size="19" />
+        </div>
         <div class="logo-text">
           <span class="logo-title">LunchTrack</span>
-          <span class="logo-tagline">เพื่อนคู่ใจมื้อเที่ยง</span>
+          <span class="logo-tagline">ระบบจัดการงบอาหาร</span>
         </div>
       </router-link>
 
@@ -112,9 +116,9 @@ function handleSync() {
           <router-link to="/expenses/add" active-class="is-active" class="nav-item">
             บันทึก
           </router-link>
-          <router-link to="/what-to-eat" active-class="is-active" class="nav-item highlight-nav">
-            <i class="pi pi-sparkles"></i>
-            <span>กินอะไรดี?</span>
+          <router-link to="/what-to-eat" active-class="is-active" class="nav-item">
+            <CategoryIcon name="shuffle" :size="15" />
+            <span>สุ่มเมนู</span>
           </router-link>
           <router-link to="/history" active-class="is-active" class="nav-item">
             ประวัติ
@@ -187,9 +191,9 @@ function handleSync() {
             <i class="pi pi-bars"></i>
           </button>
 
-          <Transition name="sheet-fade">
+          <Transition name="sheet-slide">
             <div v-if="showMoreMenu" class="mobile-dropdown-sheet" @click="showMoreMenu = false">
-              <div class="mobile-sheet-content" @click.stop>
+              <div class="mobile-sheet-content sheet-panel" @click.stop>
                 <div class="sheet-handle" aria-hidden="true"></div>
                 <div class="sheet-header">
                   <div>
@@ -280,9 +284,17 @@ function handleSync() {
   opacity: 0.92;
 }
 
-.logo-icon {
-  font-size: 1.55rem;
-  line-height: 1;
+.logo-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .logo-text {
@@ -293,16 +305,22 @@ function handleSync() {
 .logo-title {
   font-family: var(--font-sans);
   font-weight: 700;
-  font-size: 1.125rem;
+  font-size: 1.075rem;
   letter-spacing: -0.02em;
   color: #ffffff;
   line-height: 1.15;
 }
 
 .logo-tagline {
-  font-size: 0.7rem;
-  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.68rem;
+  color: rgba(255, 255, 255, 0.76);
   font-weight: 400;
+}
+
+@media (max-width: 379px) {
+  .logo-tagline {
+    display: none;
+  }
 }
 
 .header-right {

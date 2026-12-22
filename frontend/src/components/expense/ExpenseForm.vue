@@ -2,11 +2,13 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useBudgetStore } from '@/stores/budget'
-import { EXPENSE_CATEGORIES } from '@/utils/constants'
+import { EXPENSE_CATEGORIES, inferCategoryFromName } from '@/utils/constants'
 import { formatDateInput } from '@/utils/date'
 import { formatTHB } from '@/utils/currency'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import type { Menu, Restaurant } from '@/types/restaurant'
 import type { ExpenseCategory } from '@/types/expense'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 
@@ -35,6 +37,7 @@ const amount = ref<number>(props.initialData?.amount ? Number(props.initialData.
 const category = ref<ExpenseCategory>(props.initialData?.category || 'rice')
 const date = ref<string>(props.initialData?.date ? formatDateInput(props.initialData.date) : formatDateInput(new Date()))
 const note = ref<string>(props.initialData?.note || '')
+const showExtraDetails = ref<boolean>(Boolean(props.isEditing || props.initialData?.note))
 
 // Search filters & loading states
 const restaurantSearch = ref('')
@@ -119,19 +122,7 @@ function handleSelectRestaurant(r: Restaurant) {
 function handleSelectMenu(m: Menu) {
   menuId.value = m.id
   amount.value = m.price
-  // Auto-infer category from menu name if applicable
-  const n = m.name.toLowerCase()
-  if (n.includes('ก๋วยเตี๋ยว') || n.includes('บะหมี่') || n.includes('เส้น') || n.includes('ราดหน้า') || n.includes('ผัดซีอิ๊ว')) {
-    category.value = 'noodle'
-  } else if (n.includes('น้ำ') || n.includes('ชา') || n.includes('กาแฟ') || n.includes('นม') || n.includes('โอวันติน')) {
-    category.value = 'drink'
-  } else if (n.includes('ผลไม้') || n.includes('แตงโม') || n.includes('มะม่วง')) {
-    category.value = 'fruit'
-  } else if (n.includes('ขนม') || n.includes('ลูกชิ้น') || n.includes('ไส้กรอก') || n.includes('ปัง')) {
-    category.value = 'snack'
-  } else {
-    category.value = 'rice'
-  }
+  category.value = inferCategoryFromName(m.name)
 }
 
 // Quick price adjustment modifiers
@@ -144,6 +135,7 @@ const currentRemaining = computed(() => budgetStore.summary?.remaining_today || 
 const projectedRemaining = computed(() => {
   return currentRemaining.value - (amount.value || 0)
 })
+const animatedProjectedRemaining = useAnimatedNumber(projectedRemaining, { duration: 280 })
 
 const isProjectedOver = computed(() => {
   return projectedRemaining.value < 0
@@ -220,7 +212,9 @@ function handleSubmit() {
             placeholder="ค้นหาร้านอาหารในโรงเรียน..." 
             class="custom-search-input"
           />
-          <button v-if="restaurantSearch" type="button" class="clear-btn" aria-label="ล้างคำค้นหา" @click="restaurantSearch = ''">✕</button>
+          <button v-if="restaurantSearch" type="button" class="clear-btn" aria-label="ล้างคำค้นหา" @click="restaurantSearch = ''">
+            <i class="pi pi-times" aria-hidden="true"></i>
+          </button>
         </div>
 
         <div v-if="filteredRestaurants.length === 0" class="hint-card">
@@ -238,7 +232,7 @@ function handleSubmit() {
             @click="handleSelectRestaurant(r)"
             :aria-checked="restaurantId === r.id"
           >
-            <span class="chip-icon">🏬</span>
+            <i v-if="restaurantId === r.id" class="pi pi-check chip-check" aria-hidden="true"></i>
             <span class="chip-text">{{ r.name }}</span>
           </button>
         </div>
@@ -288,7 +282,9 @@ function handleSubmit() {
             placeholder="ค้นหาชื่อเมนู..." 
             class="custom-search-input"
           />
-          <button v-if="menuSearch" type="button" class="clear-btn" aria-label="ล้างคำค้นหา" @click="menuSearch = ''">✕</button>
+          <button v-if="menuSearch" type="button" class="clear-btn" aria-label="ล้างคำค้นหา" @click="menuSearch = ''">
+            <i class="pi pi-times" aria-hidden="true"></i>
+          </button>
         </div>
 
         <div v-if="filteredMenus.length === 0" class="hint-card">
@@ -361,51 +357,61 @@ function handleSubmit() {
         <div class="sim-row sim-row-total">
           <span class="sim-label">หลังมื้อนี้จะเหลือ:</span>
           <span class="sim-value tabular-nums" :class="isProjectedOver ? 'text-coral' : 'text-primary'">
-            {{ formatTHB(projectedRemaining) }}
+            {{ formatTHB(animatedProjectedRemaining) }}
           </span>
         </div>
         <div v-if="isProjectedOver" class="sim-warning">
           <i class="pi pi-info-circle"></i>
-          <span>มื้อนี้จะเกินงบรายวันไป {{ formatTHB(Math.abs(projectedRemaining)) }} (ไม่เป็นไร ค่อยปรับมื้อหน้า)</span>
+          <span>มื้อนี้จะเกินงบรายวันไป {{ formatTHB(Math.abs(projectedRemaining)) }}</span>
         </div>
       </div>
     </section>
 
-    <!-- Step 4: Category & Note (Optional details) -->
-    <details class="extra-details-accordion">
-      <summary class="accordion-summary">
+    <!-- Step 4: Category & Note (Animated collapsible disclosure) -->
+    <div class="extra-details-accordion">
+      <button
+        type="button"
+        class="accordion-summary"
+        :aria-expanded="showExtraDetails"
+        @click="showExtraDetails = !showExtraDetails"
+      >
         <span>ข้อมูลเพิ่มเติม (หมวดหมู่, วันที่, บันทึกช่วยจำ)</span>
-        <i class="pi pi-angle-down"></i>
-      </summary>
-      
-      <div class="accordion-content">
-        <div class="form-field">
-          <label class="field-label">หมวดหมู่</label>
-          <div class="category-chips">
-            <button
-              v-for="cat in EXPENSE_CATEGORIES"
-              :key="cat.value"
-              type="button"
-              class="cat-chip"
-              :class="{ 'cat-active': category === cat.value }"
-              @click="category = cat.value as ExpenseCategory"
-            >
-              {{ cat.label }}
-            </button>
+        <i class="pi pi-angle-down chevron-icon" :class="{ 'is-open': showExtraDetails }" aria-hidden="true"></i>
+      </button>
+
+      <div class="collapse-wrapper" :class="{ 'is-open': showExtraDetails }" :aria-hidden="!showExtraDetails">
+        <div class="collapse-inner">
+          <div class="accordion-content">
+            <div class="form-field">
+              <label class="field-label">หมวดหมู่</label>
+              <div class="category-chips">
+                <button
+                  v-for="cat in EXPENSE_CATEGORIES"
+                  :key="cat.value"
+                  type="button"
+                  class="cat-chip"
+                  :class="{ 'cat-active': category === cat.value }"
+                  @click="category = cat.value as ExpenseCategory"
+                >
+                  <CategoryIcon :name="cat.value" :size="15" />
+                  <span>{{ cat.label }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="form-field field-spacing">
+              <label class="field-label">วันที่จ่าย</label>
+              <input v-model="date" type="date" class="custom-date-input" />
+            </div>
+
+            <div class="form-field field-spacing">
+              <label class="field-label">โน้ตช่วยจำ (ถ้ามี)</label>
+              <InputText v-model="note" placeholder="เช่น กินกับเพื่อน, จ่ายพร้อมเป๊ปซี่" class="full-width-input" />
+            </div>
           </div>
         </div>
-
-        <div class="form-field field-spacing">
-          <label class="field-label">วันที่จ่าย</label>
-          <input v-model="date" type="date" class="custom-date-input" />
-        </div>
-
-        <div class="form-field field-spacing">
-          <label class="field-label">โน้ตช่วยจำ (ถ้ามี)</label>
-          <InputText v-model="note" placeholder="เช่น กินกับเพื่อน, จ่ายพร้อมเป๊ปซี่" class="full-width-input" />
-        </div>
       </div>
-    </details>
+    </div>
 
     <!-- STICKY BOTTOM SAVE ACTION BAR FOR MOBILE -->
     <div class="sticky-action-bar">
@@ -767,6 +773,9 @@ function handleSubmit() {
 }
 
 .accordion-summary {
+  width: 100%;
+  background: transparent;
+  border: none;
   padding: 0.85rem 1rem;
   font-size: 0.85rem;
   font-weight: 600;
@@ -777,30 +786,56 @@ function handleSubmit() {
   align-items: center;
   user-select: none;
   min-height: 44px;
+  font-family: inherit;
+  text-align: left;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.accordion-summary:hover {
+  color: var(--text-main);
+  background: var(--surface-ground);
+}
+
+.chevron-icon {
+  transition: transform var(--duration-fast) var(--ease-out-expo);
+}
+
+.chevron-icon.is-open {
+  transform: rotate(180deg);
 }
 
 .accordion-content {
-  padding: 0 1rem 1rem;
+  padding: 0.85rem 1rem 1rem;
   border-top: 1px solid var(--surface-border);
 }
 
 .category-chips {
   display: flex;
-  gap: 0.35rem;
+  gap: 0.4rem;
   flex-wrap: wrap;
   margin-top: 0.35rem;
 }
 
 .cat-chip {
-  background: var(--surface-hover);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--surface-subtle);
   border: 1px solid var(--surface-border);
   border-radius: var(--border-radius-full);
-  padding: 0.35rem 0.65rem;
-  font-size: 0.75rem;
+  padding: 0.35rem 0.72rem;
+  font-size: 0.78rem;
   font-weight: 500;
+  color: var(--text-main);
   cursor: pointer;
   font-family: inherit;
   min-height: 38px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.cat-chip:hover {
+  border-color: var(--primary-color);
+  background: var(--primary-light);
 }
 
 .cat-active {

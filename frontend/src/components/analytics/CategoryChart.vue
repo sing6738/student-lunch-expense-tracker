@@ -46,7 +46,11 @@ const chartData = computed(() => {
 const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
-  cutout: '64%',
+  cutout: '66%',
+  animation: {
+    duration: 520,
+    easing: 'easeOutQuart' as const
+  },
   plugins: {
     legend: {
       position: 'bottom' as const,
@@ -54,21 +58,21 @@ const chartOptions = computed(() => ({
         usePointStyle: true,
         pointStyle: 'circle',
         padding: 14,
-        color: '#242928',
+        color: '#181D1B',
         font: {
-          family: 'Prompt, Sarabun, sans-serif',
+          family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
           size: 12
         }
       }
     },
     tooltip: {
-      backgroundColor: '#1B4D3E',
+      backgroundColor: '#163E32',
       titleFont: {
-        family: 'Prompt, Sarabun, sans-serif',
+        family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
         size: 12
       },
       bodyFont: {
-        family: 'Prompt, Sarabun, sans-serif',
+        family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
         size: 13
       },
       padding: 10,

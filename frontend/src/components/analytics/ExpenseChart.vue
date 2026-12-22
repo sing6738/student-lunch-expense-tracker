@@ -40,17 +40,17 @@ const chartData = computed(() => ({
   datasets: [
     {
       label: 'รายจ่าย (บาท)',
-      backgroundColor: 'rgba(27, 77, 62, 0.12)',
-      borderColor: '#1B4D3E',
-      borderWidth: 2.5,
-      pointBackgroundColor: '#1B4D3E',
+      backgroundColor: 'rgba(22, 62, 50, 0.1)',
+      borderColor: '#163E32',
+      borderWidth: 2.25,
+      pointBackgroundColor: '#163E32',
       pointBorderColor: '#ffffff',
       pointBorderWidth: 2,
-      pointRadius: 4,
+      pointRadius: 3.5,
       pointHoverRadius: 6,
       fill: true,
       data: props.data,
-      tension: 0.35
+      tension: 0.32
     }
   ]
 }))
@@ -58,6 +58,10 @@ const chartData = computed(() => ({
 const chartOptions = {
   responsive: true,
   maintainAspectRatio: false,
+  animation: {
+    duration: 520,
+    easing: 'easeOutQuart' as const
+  },
   interaction: {
     mode: 'index' as const,
     intersect: false
@@ -68,9 +72,9 @@ const chartOptions = {
         display: false
       },
       ticks: {
-        color: '#64748B',
+        color: '#57605C',
         font: {
-          family: 'Prompt, Sarabun, sans-serif',
+          family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
           size: 11
         }
       }
@@ -78,15 +82,15 @@ const chartOptions = {
     y: {
       beginAtZero: true,
       grid: {
-        color: 'rgba(234, 230, 223, 0.8)'
+        color: 'rgba(229, 226, 218, 0.85)'
       },
       border: {
         display: false
       },
       ticks: {
-        color: '#64748B',
+        color: '#57605C',
         font: {
-          family: 'Prompt, Sarabun, sans-serif',
+          family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
           size: 11
         },
         callback: (value: any) => '฿' + value
@@ -98,13 +102,13 @@ const chartOptions = {
       display: false
     },
     tooltip: {
-      backgroundColor: '#1B4D3E',
+      backgroundColor: '#163E32',
       titleFont: {
-        family: 'Prompt, Sarabun, sans-serif',
+        family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
         size: 12
       },
       bodyFont: {
-        family: 'Prompt, Sarabun, sans-serif',
+        family: "'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif",
         size: 13
       },
       padding: 10,

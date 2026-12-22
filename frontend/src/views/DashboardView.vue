@@ -6,6 +6,9 @@ import { useBudgetStore } from '@/stores/budget'
 import { useExpensesStore } from '@/stores/expenses'
 import { useAnalyticsStore } from '@/stores/analytics'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
+import { CATEGORY_COLORS } from '@/utils/constants'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import Button from 'primevue/button'
 
 const router = useRouter()
@@ -21,7 +24,6 @@ const expensesFailed = ref(false)
 const analyticsFailed = ref(false)
 const settingBudget = ref(false)
 
-// Retrying individual sections
 const retryingBudget = ref(false)
 const retryingExpenses = ref(false)
 const syncingOffline = ref(false)
@@ -38,16 +40,15 @@ async function handleSyncOffline() {
   }
 }
 
-// Current date & greeting
 const todayDateStr = computed(() => formatDateTH(new Date()))
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
-  const name = authStore.user?.username || 'เพื่อนนักเรียน'
-  if (hour < 11) return `สวัสดีตอนเช้า, ${name} ☀️`
-  if (hour < 14) return `พักเที่ยงแล้วนะ, ${name} 🍱`
-  if (hour < 17) return `สวัสดีตอนบ่าย, ${name} 🍵`
-  return `สวัสดีตอนเย็น, ${name} 🌙`
+  const name = authStore.user?.username || 'ผู้ใช้งาน'
+  if (hour < 11) return `สวัสดีตอนเช้า, ${name}`
+  if (hour < 14) return `ได้เวลามื้อเที่ยง, ${name}`
+  if (hour < 17) return `สวัสดีตอนบ่าย, ${name}`
+  return `สวัสดีตอนเย็น, ${name}`
 })
 
 async function loadDashboardData() {
@@ -60,18 +61,12 @@ async function loadDashboardData() {
     budgetStore.fetchBudgetSummary(),
     expensesStore.fetchExpenses({ per_page: 6 }),
     analyticsStore.fetchSummary(),
-    expensesStore.refreshOfflineQueueCount()
+    expensesStore.refreshOfflineQueueCount(),
   ])
 
-  if (results[0].status === 'rejected') {
-    budgetFailed.value = true
-  }
-  if (results[1].status === 'rejected') {
-    expensesFailed.value = true
-  }
-  if (results[2].status === 'rejected') {
-    analyticsFailed.value = true
-  }
+  if (results[0].status === 'rejected') budgetFailed.value = true
+  if (results[1].status === 'rejected') expensesFailed.value = true
+  if (results[2].status === 'rejected') analyticsFailed.value = true
 
   loading.value = false
 }
@@ -104,7 +99,6 @@ onMounted(() => {
   loadDashboardData()
 })
 
-// Budget computations
 const dailyBudget = computed(() => budgetStore.summary?.daily_budget || 0)
 const spentToday = computed(() => budgetStore.summary?.spent_today || 0)
 const remainingToday = computed(() => {
@@ -115,6 +109,13 @@ const remainingToday = computed(() => {
 const isOverBudget = computed(() => {
   return dailyBudget.value > 0 && spentToday.value > dailyBudget.value
 })
+
+const heroAmountTarget = computed(() => {
+  return isOverBudget.value ? spentToday.value - dailyBudget.value : remainingToday.value
+})
+
+const animatedHeroAmount = useAnimatedNumber(heroAmountTarget, { duration: 460 })
+const animatedSpentToday = useAnimatedNumber(spentToday, { duration: 420 })
 
 const budgetUsagePercent = computed(() => {
   if (dailyBudget.value <= 0) return 0
@@ -130,51 +131,65 @@ const isNearLimit = computed(() => {
   return budgetRawPercent.value >= 80 && budgetRawPercent.value < 100
 })
 
-// Plain Thai supportive budget feedback
+const statusLabel = computed(() => {
+  if (dailyBudget.value <= 0) return 'ยังไม่กำหนดงบ'
+  if (isOverBudget.value) return 'เกินงบ'
+  if (isNearLimit.value) return 'ใกล้เต็มงบ'
+  return 'ปกติ'
+})
+
+const statusBadgeClass = computed(() => {
+  if (dailyBudget.value <= 0) return 'badge-neutral'
+  if (isOverBudget.value) return 'badge-danger'
+  if (isNearLimit.value) return 'badge-mango'
+  return 'badge-success'
+})
+
 const budgetFeedback = computed(() => {
   if (dailyBudget.value <= 0) {
-    return 'ยังไม่ได้ตั้งงบมื้อเที่ยงรายวัน เลือกงบด้านล่างได้เลย'
+    return 'ยังไม่ได้กำหนดงบประมาณรายวัน เลือกเป้าหมายเริ่มต้นด้านล่าง'
   }
   if (isOverBudget.value) {
     const overAmount = spentToday.value - dailyBudget.value
-    return `เกินงบ ${formatTHB(overAmount)} แล้ว ไม่เป็นไร พรุ่งนี้เริ่มใหม่ได้!`
+    return `ใช้จ่ายเกินงบรายวัน ${formatTHB(overAmount)}`
   }
   if (isNearLimit.value) {
-    return `ใกล้ถึงงบแล้ว (ใช้ไป ${budgetRawPercent.value}%) ลองเลือกเมนูประหยัดมื้อต่อไป`
+    return `ใช้ไป ${budgetRawPercent.value}% ของงบรายวัน ควรเลือกเมนูประหยัดสำหรับมื้อถัดไป`
   }
-  return `วันนี้ยังเหลือ ${formatTHB(remainingToday.value)} คุมงบได้ดีมาก!`
+  return `คงเหลือใช้ได้อีก ${formatTHB(remainingToday.value)} อยู่ในเกณฑ์ตามแผน`
 })
 
-// Category emoji icons
-function getCategoryIcon(cat?: string) {
-  switch (cat) {
-    case 'rice': return '🍚'
-    case 'noodle': return '🍜'
-    case 'snack': return '🥪'
-    case 'drink': return '🧋'
-    case 'fruit': return '🍉'
-    default: return '🍴'
-  }
+function getCategoryColor(cat?: string): string {
+  return CATEGORY_COLORS[cat || 'other'] || CATEGORY_COLORS.other
 }
 
-// Quick presets for setting budget
 async function handleQuickSetBudget(amount: number) {
   settingBudget.value = true
   try {
     await budgetStore.updateBudget(amount)
     await budgetStore.fetchBudgetSummary()
     budgetFailed.value = false
-  } catch (err: any) {
+  } catch {
     // handled in store
   } finally {
     settingBudget.value = false
   }
 }
 
-// Quick re-order / frequent items derived from real expense history
 const quickReorderItems = computed(() => {
-  const map = new Map<string, { menuName: string; restaurantName: string; restaurantId: number; menuId: number; price: number; category: any; count: number }>()
-  
+  const map = new Map<
+    string,
+    {
+      menuName: string
+      restaurantName: string
+      restaurantId: number
+      menuId: number
+      price: number
+      category: string
+      count: number
+    }
+  >()
+
   for (const exp of expensesStore.expenses) {
     if (exp.menu && exp.menu_id) {
       const key = `${exp.restaurant_id}-${exp.menu_id}`
@@ -188,8 +203,8 @@ const quickReorderItems = computed(() => {
           restaurantId: exp.restaurant_id,
           menuId: exp.menu_id,
           price: exp.amount,
-          category: exp.category,
-          count: 1
+          category: exp.category || 'other',
+          count: 1,
         })
       }
     }
@@ -204,8 +219,8 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
       restaurant_id: item.restaurantId,
       menu_id: item.menuId,
       price: item.price,
-      category: item.category
-    }
+      category: item.category,
+    },
   })
 }
 </script>
@@ -213,12 +228,12 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 <template>
   <div class="today-dashboard">
     <!-- Header Greeting & Date -->
-    <section class="dashboard-greeting">
+    <section class="dashboard-greeting stagger-enter" style="--stagger: 0">
       <div class="greeting-content">
         <h1 class="greeting-title">{{ greeting }}</h1>
         <p class="greeting-date">
-          <i class="pi pi-calendar"></i>
-          {{ todayDateStr }}
+          <i class="pi pi-calendar" aria-hidden="true"></i>
+          <span>{{ todayDateStr }}</span>
         </p>
       </div>
     </section>
@@ -226,10 +241,10 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
     <!-- Offline Pending Queue Banner -->
     <div v-if="expensesStore.offlineQueueCount > 0" class="state-card offline-banner">
       <div class="state-row-left">
-        <i class="pi pi-cloud-upload state-icon-mango"></i>
+        <i class="pi pi-cloud-upload state-icon-mango" aria-hidden="true"></i>
         <div class="state-text">
           <p class="state-title-mango">มี {{ expensesStore.offlineQueueCount }} รายการรอซิงค์</p>
-          <p class="state-sub">บันทึกแบบออฟไลน์ไว้แล้ว กดซิงค์เมื่อมีสัญญาณเน็ต</p>
+          <p class="state-sub">บันทึกแบบออฟไลน์ไว้แล้ว กดซิงค์เมื่อมีสัญญาณอินเทอร์เน็ต</p>
         </div>
       </div>
       <Button
@@ -242,125 +257,147 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
       />
     </div>
 
-    <!-- Global Network Failure when all critical calls fail -->
+    <!-- Global Network Failure -->
     <div v-if="budgetFailed && expensesFailed" class="state-card error-card">
       <div class="state-row-left">
-        <i class="pi pi-wifi state-icon-coral"></i>
+        <i class="pi pi-wifi state-icon-coral" aria-hidden="true"></i>
         <div class="state-text">
           <p class="state-title-coral">ไม่สามารถเชื่อมต่อข้อมูลได้</p>
-          <p class="state-sub">เครือข่ายขัดข้อง กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่</p>
+          <p class="state-sub">เครือข่ายขัดข้อง กรุณาตรวจสอบสัญญาณอินเทอร์เน็ตแล้วลองใหม่</p>
         </div>
       </div>
-      <Button label="โหลดใหม่ทั้งหมด" icon="pi pi-refresh" size="small" class="p-button-outlined" @click="loadDashboardData" />
+      <Button
+        label="โหลดใหม่ทั้งหมด"
+        icon="pi pi-refresh"
+        size="small"
+        class="p-button-outlined"
+        @click="loadDashboardData"
+      />
     </div>
 
     <!-- Skeleton Loading State -->
-    <div v-if="loading && !budgetStore.summary" class="skeleton-container" aria-label="กำลังโหลดข้อมูล">
-      <div class="skeleton skeleton-budget-card"></div>
-      <div class="skeleton-actions">
-        <div class="skeleton skeleton-btn"></div>
-        <div class="skeleton skeleton-btn"></div>
+    <div
+      v-if="loading && !budgetStore.summary"
+      class="dashboard-grid skeleton-grid"
+      aria-label="กำลังโหลดข้อมูล"
+    >
+      <div class="col-main">
+        <div class="skeleton skeleton-budget-card"></div>
+        <div class="skeleton skeleton-list-card"></div>
       </div>
-      <div class="skeleton skeleton-list-card"></div>
+      <div class="col-rail">
+        <div class="skeleton skeleton-action-card"></div>
+        <div class="skeleton skeleton-action-card"></div>
+      </div>
     </div>
 
-    <template v-else>
-      <!-- PRIMARY TODAY BUDGET CARD -->
-      <section v-if="budgetFailed && !budgetStore.summary" class="today-budget-card localized-error-card">
+    <!-- Responsive 2-column Desktop / 1-column Mobile Grid -->
+    <div v-else class="dashboard-grid">
+      <!-- Primary Today Budget Card -->
+      <section
+        v-if="budgetFailed && !budgetStore.summary"
+        class="area-budget today-budget-card localized-error-card stagger-enter"
+        style="--stagger: 1"
+      >
         <div class="state-row">
           <div class="state-row-left">
-            <i class="pi pi-exclamation-circle state-icon-coral"></i>
+            <i class="pi pi-exclamation-circle state-icon-coral" aria-hidden="true"></i>
             <div class="state-text">
               <h3 class="state-title-main">ไม่สามารถโหลดข้อมูลงบประมาณได้</h3>
               <p class="state-sub">สัญญาณขัดข้อง ไม่สามารถดึงงบคงเหลือวันนี้ได้</p>
             </div>
           </div>
-          <Button 
-            label="ลองใหม่" 
-            icon="pi pi-refresh" 
-            size="small" 
-            :loading="retryingBudget" 
+          <Button
+            label="ลองใหม่"
+            icon="pi pi-refresh"
+            size="small"
+            :loading="retryingBudget"
             class="p-button-outlined"
-            @click="retryBudget" 
+            @click="retryBudget"
           />
         </div>
       </section>
 
-      <section v-else class="today-budget-card" :class="{ 'is-over': isOverBudget, 'is-near': isNearLimit }">
+      <section
+        v-else
+        class="area-budget today-budget-card stagger-enter"
+        :class="{ 'is-over': isOverBudget, 'is-near': isNearLimit }"
+        style="--stagger: 1"
+      >
         <div class="card-header-bar">
-          <span class="card-label">
-            <span class="pulse-dot" :class="isOverBudget ? 'dot-red' : (isNearLimit ? 'dot-yellow' : 'dot-green')"></span>
-            งบประมาณวันนี้
-          </span>
+          <div class="card-label-group">
+            <span class="card-label">งบประมาณวันนี้</span>
+            <span class="badge" :class="statusBadgeClass">{{ statusLabel }}</span>
+          </div>
           <router-link to="/budget" class="edit-budget-btn" aria-label="แก้ไขงบรายวัน">
-            <span class="budget-target-pill tabular-nums">งบวันละ {{ formatTHB(dailyBudget) }}</span>
-            <i class="pi pi-pencil"></i>
+            <span class="budget-target-pill tabular-nums">เป้าหมาย {{ formatTHB(dailyBudget) }}</span>
+            <i class="pi pi-pencil" aria-hidden="true"></i>
           </router-link>
         </div>
 
-        <!-- Big Remaining/Spent Numbers -->
         <div class="budget-figures">
           <div class="remaining-group">
-            <span class="figure-label">{{ isOverBudget ? 'เกินงบไปแล้ว' : 'ยอดคงเหลือวันนี้' }}</span>
-            <div class="figure-amount tabular-nums" :class="isOverBudget ? 'text-coral' : 'text-mango'">
-              {{ isOverBudget ? formatTHB(spentToday - dailyBudget) : formatTHB(remainingToday) }}
+            <span class="figure-label">{{ isOverBudget ? 'เกินงบรายวัน' : 'ยอดคงเหลือวันนี้' }}</span>
+            <div class="figure-amount tabular-nums" :class="isOverBudget ? 'text-coral' : 'text-primary'">
+              {{ formatTHB(animatedHeroAmount) }}
             </div>
           </div>
-          
+
           <div class="spent-badge">
             <span class="spent-label">ใช้ไปแล้ว</span>
-            <span class="spent-value tabular-nums">{{ formatTHB(spentToday) }}</span>
+            <span class="spent-value tabular-nums">{{ formatTHB(animatedSpentToday) }}</span>
           </div>
         </div>
 
-        <!-- Expressive Visual Progress Bar -->
         <div class="progress-section" v-if="dailyBudget > 0">
           <div class="progress-track">
-            <div 
-              class="progress-fill" 
+            <div
+              class="progress-fill"
               :class="{ 'fill-over': isOverBudget, 'fill-near': isNearLimit, 'fill-good': !isOverBudget && !isNearLimit }"
               :style="{ width: `${budgetUsagePercent}%` }"
             ></div>
           </div>
-          <div class="progress-labels">
+          <div class="progress-labels tabular-nums">
             <span>0%</span>
-            <span class="usage-text tabular-nums">{{ budgetRawPercent }}% ของงบ</span>
+            <span class="usage-text">ใช้ไป {{ budgetRawPercent }}%</span>
             <span>100%</span>
           </div>
         </div>
 
-        <!-- Plain Thai Budget Feedback Alert -->
-        <div 
-          class="feedback-banner" 
+        <div
+          class="feedback-banner"
           :class="{ 'feedback-over': isOverBudget, 'feedback-near': isNearLimit, 'feedback-good': !isOverBudget && !isNearLimit }"
         >
-          <span class="feedback-icon">{{ isOverBudget ? '⚠️' : (isNearLimit ? '⏳' : '✨') }}</span>
+          <i
+            class="feedback-icon"
+            :class="isOverBudget ? 'pi pi-exclamation-circle' : (isNearLimit ? 'pi pi-clock' : 'pi pi-check-circle')"
+            aria-hidden="true"
+          ></i>
           <span class="feedback-text">{{ budgetFeedback }}</span>
         </div>
 
-        <!-- Quick Budget Setup when dailyBudget is 0 -->
         <div v-if="dailyBudget <= 0" class="setup-budget-box">
-          <p class="setup-title">💡 ตั้งงบต่อวันของคุณเพื่อเริ่มต้นคุมค่ากิน:</p>
+          <p class="setup-title">กำหนดงบประมาณรายวันเริ่มต้น</p>
           <div class="preset-buttons">
-            <button 
-              type="button" 
-              class="preset-chip" 
+            <button
+              type="button"
+              class="preset-chip tabular-nums"
               :disabled="settingBudget"
               @click="handleQuickSetBudget(50)"
             >
               ฿50 / วัน
             </button>
-            <button 
-              type="button" 
-              class="preset-chip chip-popular" 
+            <button
+              type="button"
+              class="preset-chip chip-popular tabular-nums"
               :disabled="settingBudget"
               @click="handleQuickSetBudget(60)"
             >
               ฿60 (แนะนำ)
             </button>
-            <button 
-              type="button" 
-              class="preset-chip" 
+            <button
+              type="button"
+              class="preset-chip tabular-nums"
               :disabled="settingBudget"
               @click="handleQuickSetBudget(80)"
             >
@@ -370,53 +407,53 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
         </div>
       </section>
 
-      <!-- PRIMARY & SECONDARY ACTIONS -->
-      <section class="main-actions-grid">
-        <!-- 1. Strongest Primary Action: บันทึกมื้อกลางวัน -->
+      <!-- Right Rail: Primary & Secondary Actions -->
+      <section class="area-actions main-actions-grid stagger-enter" style="--stagger: 2">
         <router-link to="/expenses/add" class="cta-primary-btn" aria-label="บันทึกมื้อกลางวันทันที">
           <div class="cta-icon-wrap">
-            <i class="pi pi-plus"></i>
+            <i class="pi pi-plus" aria-hidden="true"></i>
           </div>
           <div class="cta-content">
             <span class="cta-title">บันทึกมื้อกลางวัน</span>
-            <span class="cta-desc">เร็วใน 5 วินาทีระหว่างพักเที่ยง</span>
+            <span class="cta-desc">บันทึกค่าอาหารและคำนวณงบคงเหลือทันที</span>
           </div>
-          <i class="pi pi-chevron-right cta-arrow"></i>
+          <i class="pi pi-chevron-right cta-arrow" aria-hidden="true"></i>
         </router-link>
 
-        <!-- 2. Equally Discoverable Secondary Action: วันนี้กินอะไรดี? -->
         <router-link to="/what-to-eat" class="cta-roulette-btn" aria-label="สุ่มเมนูอาหารวันนี้">
           <div class="cta-roulette-badge">
-            <span class="roulette-emoji">🎲</span>
+            <CategoryIcon name="shuffle" :size="19" />
           </div>
           <div class="cta-content">
-            <div class="cta-title-row">
-              <span class="cta-roulette-title">วันนี้กินอะไรดี?</span>
-              <span class="sparkle-tag">สุ่มเมนู</span>
-            </div>
-            <span class="cta-desc">สุ่มจากร้านโรงอาหารตามงบที่เหลือ</span>
+            <span class="cta-roulette-title">สุ่มเมนูอาหาร</span>
+            <span class="cta-desc-muted">คัดเลือกเมนูจากร้านในระบบตามงบคงเหลือ</span>
           </div>
-          <i class="pi pi-sparkles cta-sparkle-icon"></i>
+          <i class="pi pi-chevron-right cta-arrow-muted" aria-hidden="true"></i>
         </router-link>
       </section>
 
-      <!-- QUICK RE-ORDER CHIPS (Derived from real student history) -->
-      <section v-if="quickReorderItems.length > 0" class="quick-reorder-section">
+      <!-- Frequent Re-order Items -->
+      <section v-if="quickReorderItems.length > 0" class="area-reorder quick-reorder-section stagger-enter" style="--stagger: 3">
         <div class="section-title-row">
-          <div class="section-title-left">
-            <span class="section-badge-icon">⚡</span>
-            <h2 class="section-title-text">มื้อที่คุณสั่งบ่อย (บันทึกซ้ำเร็ว)</h2>
-          </div>
+          <h2 class="section-title-text">รายการที่สั่งประจำ</h2>
         </div>
-        <div class="reorder-chips-scroll">
-          <button 
-            v-for="item in quickReorderItems" 
-            :key="item.menuId" 
+        <div class="reorder-list">
+          <button
+            v-for="item in quickReorderItems"
+            :key="item.menuId"
             type="button"
             class="reorder-chip-card"
             @click="quickAdd(item)"
           >
-            <span class="reorder-chip-icon">{{ getCategoryIcon(item.category) }}</span>
+            <span
+              class="category-icon-box"
+              :style="{
+                backgroundColor: getCategoryColor(item.category) + '14',
+                color: getCategoryColor(item.category),
+              }"
+            >
+              <CategoryIcon :name="item.category" :size="18" />
+            </span>
             <div class="reorder-chip-info">
               <span class="reorder-menu-name">{{ item.menuName }}</span>
               <span class="reorder-shop-name">{{ item.restaurantName }}</span>
@@ -426,88 +463,95 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
         </div>
       </section>
 
-      <!-- RECENT TRANSACTIONS (Compact, food-oriented) -->
-      <section class="recent-expenses-section">
+      <!-- Recent Transactions -->
+      <section class="area-recent recent-expenses-section stagger-enter" style="--stagger: 3">
         <div class="section-title-row">
-          <div class="section-title-left">
-            <span class="section-badge-icon">🕒</span>
-            <h2 class="section-title-text">รายการล่าสุด</h2>
-          </div>
+          <h2 class="section-title-text">รายการล่าสุด</h2>
           <router-link v-if="expensesStore.expenses.length > 0" to="/history" class="see-all-link">
-            ดูทั้งหมด
-            <i class="pi pi-angle-right"></i>
+            <span>ดูทั้งหมด</span>
+            <i class="pi pi-angle-right" aria-hidden="true"></i>
           </router-link>
         </div>
 
-        <!-- 1. Localized Error State for Expenses (Distinguished from empty state) -->
         <div v-if="expensesFailed && expensesStore.expenses.length === 0" class="state-card error-card">
           <div class="state-row-left">
-            <i class="pi pi-exclamation-triangle state-icon-coral"></i>
+            <i class="pi pi-exclamation-triangle state-icon-coral" aria-hidden="true"></i>
             <div class="state-text">
               <p class="state-title-coral">ไม่สามารถโหลดรายการล่าสุดได้</p>
               <p class="state-sub">เกิดข้อผิดพลาดในการดึงข้อมูลจากเซิร์ฟเวอร์</p>
             </div>
           </div>
-          <Button 
-            label="ลองใหม่" 
-            icon="pi pi-refresh" 
-            size="small" 
-            :loading="retryingExpenses" 
-            class="p-button-outlined" 
-            @click="retryExpenses" 
+          <Button
+            label="ลองใหม่"
+            icon="pi pi-refresh"
+            size="small"
+            :loading="retryingExpenses"
+            class="p-button-outlined"
+            @click="retryExpenses"
           />
         </div>
 
-        <!-- 2. Genuine Empty State (Only when request succeeded and items are 0) -->
         <div v-else-if="expensesStore.expenses.length === 0" class="empty-expense-box">
-          <div class="empty-icon-circle">🍱</div>
-          <h3 class="empty-heading">ยังไม่มีบันทึกมื้อเที่ยงวันนี้</h3>
-          <p class="empty-sub">เพิ่งซื้อข้าวเที่ยงมาใช่ไหม? กดปุ่มบันทึกด้านบนได้เลย</p>
+          <div class="empty-icon-square" aria-hidden="true">
+            <CategoryIcon name="utensils" :size="24" />
+          </div>
+          <h3 class="empty-heading">ยังไม่มีรายการบันทึกสำหรับวันนี้</h3>
+          <p class="empty-sub">เริ่มต้นบันทึกรายจ่ายมื้อแรกเพื่อติดตามงบประมาณของคุณ</p>
           <router-link to="/expenses/add" class="empty-cta-btn">
-            <i class="pi pi-plus"></i>
-            บันทึกรายการแรก
+            <i class="pi pi-plus" aria-hidden="true"></i>
+            <span>บันทึกรายการแรก</span>
           </router-link>
         </div>
 
-        <!-- 3. Compact Expenses List -->
         <div v-else class="expenses-compact-list">
-          <div 
-            v-for="exp in expensesStore.expenses" 
-            :key="exp.id" 
+          <button
+            v-for="exp in expensesStore.expenses"
+            :key="exp.id"
+            type="button"
             class="compact-expense-item"
             @click="router.push(`/expenses/${exp.id}/edit`)"
           >
-            <div class="item-icon-box">
-              <span class="category-emoji">{{ getCategoryIcon(exp.category) }}</span>
-            </div>
+            <span
+              class="category-icon-box"
+              :style="{
+                backgroundColor: getCategoryColor(exp.category) + '14',
+                color: getCategoryColor(exp.category),
+              }"
+            >
+              <CategoryIcon :name="exp.category || 'other'" :size="18" />
+            </span>
             <div class="item-details">
               <span class="item-menu-name">{{ exp.menu?.name || 'มื้ออาหาร' }}</span>
               <div class="item-meta">
                 <span class="item-restaurant">{{ exp.restaurant?.name || 'โรงอาหาร' }}</span>
-                <span class="meta-dot">•</span>
+                <span class="meta-dot" aria-hidden="true">·</span>
                 <span class="item-date">{{ new Date(exp.date).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' }) }}</span>
               </div>
             </div>
             <div class="item-amount-wrap">
               <span class="item-amount tabular-nums">-{{ formatTHB(exp.amount) }}</span>
             </div>
-          </div>
+          </button>
         </div>
       </section>
 
-      <!-- SECONDARY MONTHLY SUMMARY (Subtle pill, below the fold) -->
-      <section v-if="analyticsStore.summary && !analyticsFailed" class="secondary-monthly-pill">
+      <!-- Secondary Monthly Summary Card -->
+      <section v-if="analyticsStore.summary && !analyticsFailed" class="area-monthly secondary-monthly-pill stagger-enter" style="--stagger: 4">
         <div class="pill-left">
-          <i class="pi pi-chart-pie pill-icon"></i>
-          <span class="pill-label">ยอดสะสมเดือนนี้</span>
-          <span class="pill-value tabular-nums">{{ formatTHB(analyticsStore.summary.spent_month || 0) }}</span>
+          <div class="pill-icon-wrap" aria-hidden="true">
+            <i class="pi pi-chart-pie"></i>
+          </div>
+          <div class="pill-text">
+            <span class="pill-label">ยอดสะสมเดือนนี้</span>
+            <span class="pill-value tabular-nums">{{ formatTHB(analyticsStore.summary.spent_month || 0) }}</span>
+          </div>
         </div>
         <router-link to="/analytics" class="pill-link">
-          ดูสถิติ
-          <i class="pi pi-arrow-right"></i>
+          <span>ดูสถิติ</span>
+          <i class="pi pi-arrow-right" aria-hidden="true"></i>
         </router-link>
       </section>
-    </template>
+    </div>
   </div>
 </template>
 
@@ -516,109 +560,161 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-  max-width: 600px;
+  max-width: 1040px;
   margin: 0 auto;
 }
 
 /* Greeting */
 .dashboard-greeting {
-  padding: 0.25rem 0.25rem 0;
+  padding: 0.25rem 0.1rem 0;
 }
 
 .greeting-title {
-  font-size: 1.35rem;
+  font-size: 1.4rem;
   font-weight: 700;
-  color: var(--primary-color);
+  color: var(--text-main);
   margin: 0;
-  line-height: 1.25;
+  line-height: 1.3;
+  letter-spacing: 0;
 }
 
 .greeting-date {
-  font-size: 0.825rem;
+  font-size: 0.85rem;
   color: var(--text-muted);
   margin: 0.25rem 0 0;
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.4rem;
+}
+
+/* Responsive Dashboard Grid */
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.15rem;
+}
+
+.skeleton-grid .col-main,
+.skeleton-grid .col-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+@media (min-width: 860px) {
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+    grid-template-areas:
+      'budget actions'
+      'recent reorder'
+      'recent monthly';
+    align-items: start;
+    gap: 1.25rem;
+  }
+
+  .area-budget {
+    grid-area: budget;
+  }
+
+  .area-actions {
+    grid-area: actions;
+  }
+
+  .area-reorder {
+    grid-area: reorder;
+  }
+
+  .area-recent {
+    grid-area: recent;
+  }
+
+  .area-monthly {
+    grid-area: monthly;
+  }
+
+  .skeleton-grid {
+    grid-template-areas: none;
+  }
 }
 
 /* Primary Today Budget Card */
 .today-budget-card {
-  background: #ffffff;
+  background: var(--surface-card);
   border-radius: var(--border-radius-lg);
-  padding: 1.25rem;
+  padding: 1.35rem;
   border: 1px solid var(--surface-border);
-  box-shadow: 0 4px 16px rgba(27, 77, 62, 0.06);
+  box-shadow: var(--shadow-sm);
   position: relative;
-  transition: all 0.2s ease;
+  transition: border-color var(--transition-base), box-shadow var(--transition-base);
 }
 
 .localized-error-card {
-  border-color: rgba(220, 38, 38, 0.4);
-  background: #FFF5F5;
+  border-color: rgba(200, 50, 43, 0.35);
+  background: var(--warning-coral-light);
 }
 
 .today-budget-card.is-over {
-  border-color: rgba(220, 38, 38, 0.3);
-  background: linear-gradient(180deg, #ffffff 0%, #FFF5F5 100%);
+  border-color: rgba(200, 50, 43, 0.3);
 }
 
 .today-budget-card.is-near {
-  border-color: rgba(229, 169, 60, 0.4);
-  background: linear-gradient(180deg, #ffffff 0%, #FEFBF6 100%);
+  border-color: rgba(194, 132, 36, 0.35);
 }
 
 .card-header-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.card-label-group {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
 }
 
 .card-label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   font-weight: 600;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0;
 }
-
-.pulse-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.dot-green { background-color: #10B981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
-.dot-yellow { background-color: var(--mango-accent); box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.2); }
-.dot-red { background-color: var(--warning-coral); box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2); }
 
 .edit-budget-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   text-decoration: none;
   color: var(--text-muted);
-  font-size: 0.75rem;
-  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
   border-radius: var(--border-radius-full);
-  background: var(--surface-hover);
-  min-height: 28px;
-  transition: all 0.15s ease;
+  background: var(--surface-subtle);
+  border: 1px solid transparent;
+  min-height: 30px;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .edit-budget-btn:hover {
   color: var(--primary-color);
   background: var(--primary-light);
+  border-color: rgba(22, 62, 50, 0.16);
+}
+
+.edit-budget-btn i {
+  font-size: 0.7rem;
 }
 
 .budget-figures {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  margin-bottom: 1rem;
+  gap: 1rem;
+  margin-bottom: 1.15rem;
 }
 
 .remaining-group {
@@ -627,21 +723,20 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .figure-label {
-  font-size: 0.825rem;
+  font-size: 0.82rem;
   color: var(--text-muted);
   font-weight: 500;
 }
 
 .figure-amount {
-  font-size: 2.15rem;
+  font-size: 2.3rem;
   font-weight: 700;
-  letter-spacing: -0.02em;
   line-height: 1.1;
-  margin-top: 0.15rem;
+  margin-top: 0.2rem;
 }
 
-.text-mango {
-  color: #B8781B;
+.text-primary {
+  color: var(--primary-color);
 }
 
 .text-coral {
@@ -652,59 +747,59 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  background: var(--surface-hover);
-  padding: 0.35rem 0.75rem;
+  background: var(--surface-subtle);
+  padding: 0.45rem 0.8rem;
   border-radius: var(--border-radius-sm);
 }
 
 .spent-label {
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
 }
 
 .spent-value {
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: 1.02rem;
+  font-weight: 700;
   color: var(--text-main);
 }
 
 /* Progress bar */
 .progress-section {
-  margin-bottom: 0.85rem;
+  margin-bottom: 0.95rem;
 }
 
 .progress-track {
   width: 100%;
-  height: 10px;
-  background-color: #E2E8F0;
-  border-radius: 999px;
+  height: 8px;
+  background-color: var(--surface-subtle);
+  border-radius: var(--border-radius-full);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  border-radius: 999px;
-  transition: width 0.4s ease-out;
+  border-radius: var(--border-radius-full);
+  transition: width 520ms var(--ease-out-expo), background-color 260ms ease;
 }
 
 .fill-good {
-  background: linear-gradient(90deg, #10B981 0%, #059669 100%);
+  background-color: var(--primary-color);
 }
 
 .fill-near {
-  background: linear-gradient(90deg, #F59E0B 0%, #D97706 100%);
+  background-color: var(--mango-accent);
 }
 
 .fill-over {
-  background: linear-gradient(90deg, #EF4444 0%, #DC2626 100%);
+  background-color: var(--warning-coral);
 }
 
 .progress-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   color: var(--text-light);
-  margin-top: 0.3rem;
+  margin-top: 0.35rem;
   font-weight: 500;
 }
 
@@ -718,48 +813,48 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.65rem 0.85rem;
+  padding: 0.7rem 0.85rem;
   border-radius: var(--border-radius-sm);
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .feedback-good {
-  background-color: #ECFDF5;
-  color: #065F46;
-  border: 1px solid #A7F3D0;
+  background-color: var(--success-light);
+  color: var(--success-color);
+  border: 1px solid rgba(30, 122, 76, 0.16);
 }
 
 .feedback-near {
   background-color: var(--mango-light);
-  color: #92400E;
-  border: 1px solid #FDE68A;
+  color: var(--mango-dark);
+  border: 1px solid rgba(194, 132, 36, 0.25);
 }
 
 .feedback-over {
   background-color: var(--warning-coral-light);
-  color: #991B1B;
-  border: 1px solid #FECACA;
+  color: var(--warning-coral);
+  border: 1px solid rgba(200, 50, 43, 0.2);
 }
 
 .feedback-icon {
-  font-size: 1.1rem;
+  font-size: 1rem;
   flex-shrink: 0;
 }
 
 /* Setup budget box */
 .setup-budget-box {
   margin-top: 1rem;
-  padding-top: 0.85rem;
-  border-top: 1px dashed var(--surface-border);
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--surface-border);
 }
 
 .setup-title {
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-main);
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.55rem;
 }
 
 .preset-buttons {
@@ -769,16 +864,17 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 
 .preset-chip {
   flex: 1;
-  background: var(--surface-hover);
+  background: var(--surface-subtle);
   border: 1px solid var(--surface-border);
   padding: 0.5rem;
   border-radius: var(--border-radius-sm);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-main);
   cursor: pointer;
-  transition: all 0.15s ease;
+  font-family: inherit;
   min-height: 44px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .preset-chip:hover {
@@ -787,9 +883,13 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   color: var(--primary-color);
 }
 
+.preset-chip:active {
+  transform: scale(0.985);
+}
+
 .chip-popular {
   background: var(--primary-light);
-  border-color: var(--primary-color);
+  border-color: rgba(22, 62, 50, 0.35);
   color: var(--primary-color);
 }
 
@@ -803,158 +903,182 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 .cta-primary-btn {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  background: linear-gradient(135deg, var(--primary-color) 0%, #23654E 100%);
+  gap: 0.9rem;
+  background-color: var(--primary-color);
   color: #ffffff;
-  padding: 1rem 1.25rem;
+  padding: 1rem 1.2rem;
   border-radius: var(--border-radius);
   text-decoration: none;
-  box-shadow: 0 4px 14px rgba(27, 77, 62, 0.25);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-  min-height: 64px;
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--primary-color);
+  transition:
+    background-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
+  min-height: 68px;
+}
+
+.cta-primary-btn:hover {
+  background-color: var(--primary-color-hover);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 
 .cta-primary-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .cta-icon-wrap {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background-color: rgba(255, 255, 255, 0.2);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 1.2rem;
+  font-size: 1.05rem;
 }
 
 .cta-content {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .cta-title {
-  font-size: 1.1rem;
+  font-size: 1.02rem;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 
 .cta-desc {
-  font-size: 0.75rem;
-  opacity: 0.85;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.8);
 }
 
 .cta-arrow {
-  font-size: 1rem;
-  opacity: 0.7;
+  font-size: 0.9rem;
+  opacity: 0.75;
 }
 
 .cta-roulette-btn {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  background: #ffffff;
-  border: 1.5px solid var(--mango-accent);
+  gap: 0.9rem;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
   color: var(--text-main);
-  padding: 0.85rem 1.25rem;
+  padding: 0.95rem 1.2rem;
   border-radius: var(--border-radius);
   text-decoration: none;
-  box-shadow: 0 2px 8px rgba(229, 169, 60, 0.12);
-  transition: transform 0.15s ease, background 0.15s ease;
-  min-height: 56px;
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
+  min-height: 64px;
+}
+
+.cta-roulette-btn:hover {
+  border-color: var(--surface-border-strong);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 
 .cta-roulette-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .cta-roulette-badge {
   width: 40px;
   height: 40px;
-  border-radius: var(--border-radius-sm);
+  border-radius: 10px;
   background-color: var(--mango-light);
+  color: var(--mango-dark);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.roulette-emoji {
-  font-size: 1.35rem;
-}
-
 .cta-roulette-title {
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 700;
-  color: #B8781B;
+  color: var(--text-main);
 }
 
-.sparkle-tag {
-  background-color: #FEF3C7;
-  color: #B45309;
-  font-size: 0.65rem;
-  font-weight: 600;
-  padding: 0.1rem 0.4rem;
-  border-radius: 999px;
+.cta-desc-muted {
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
-.cta-sparkle-icon {
-  color: var(--mango-accent);
-  font-size: 1.1rem;
+.cta-arrow-muted {
+  font-size: 0.9rem;
+  color: var(--text-light);
 }
 
 /* Quick Re-Order Section */
-.quick-reorder-section {
+.quick-reorder-section,
+.recent-expenses-section {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.65rem;
 }
 
 .section-title-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0 0.25rem;
+  padding: 0 0.1rem;
 }
 
-.section-badge-icon {
-  font-size: 1rem;
-  margin-right: 0.35rem;
-}
-
-.section-title {
+.section-title-text {
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--text-main);
   margin: 0;
+  letter-spacing: 0;
 }
 
-.reorder-chips-scroll {
+.reorder-list {
   display: flex;
   gap: 0.6rem;
   overflow-x: auto;
-  padding-bottom: 0.35rem;
+  padding-bottom: 0.25rem;
   -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 860px) {
+  .reorder-list {
+    flex-direction: column;
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
 }
 
 .reorder-chip-card {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  background: #ffffff;
+  gap: 0.7rem;
+  background: var(--surface-card);
   border: 1px solid var(--surface-border);
   border-radius: var(--border-radius);
-  padding: 0.5rem 0.75rem;
+  padding: 0.65rem 0.85rem;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  min-height: 48px;
-  transition: all 0.15s ease;
+  min-height: 54px;
   font-family: inherit;
   text-align: left;
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .reorder-chip-card:hover {
@@ -962,95 +1086,122 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   background: var(--primary-light);
 }
 
-.reorder-chip-icon {
-  font-size: 1.25rem;
+.reorder-chip-card:active {
+  transform: scale(0.985);
+}
+
+.category-icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .reorder-chip-info {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-width: 0;
 }
 
 .reorder-menu-name {
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--text-main);
-  max-width: 140px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .reorder-shop-name {
-  font-size: 0.7rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
 }
 
 .reorder-price {
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   font-weight: 700;
   color: var(--primary-color);
-  margin-left: 0.25rem;
+  margin-left: 0.35rem;
 }
 
 /* Recent expenses */
-.recent-expenses-section {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
 .see-all-link {
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--primary-color);
   text-decoration: none;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.2rem;
+  transition: opacity var(--transition-fast);
+}
+
+.see-all-link:hover {
+  opacity: 0.78;
 }
 
 .empty-expense-box {
-  background: #ffffff;
-  border: 1px dashed var(--surface-border);
+  background: var(--surface-card);
+  border: 1px dashed var(--surface-border-strong);
   border-radius: var(--border-radius-lg);
-  padding: 2rem 1.5rem;
+  padding: 2.25rem 1.5rem;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-.empty-icon-circle {
-  font-size: 2.5rem;
-  margin-bottom: 0.5rem;
+.empty-icon-square {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.85rem;
 }
 
 .empty-heading {
   font-size: 1rem;
   font-weight: 700;
-  margin: 0 0 0.35rem;
+  margin: 0 0 0.3rem;
   color: var(--text-main);
 }
 
 .empty-sub {
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
-  margin: 0 0 1rem;
-  max-width: 280px;
+  margin: 0 0 1.15rem;
+  max-width: 290px;
 }
 
 .empty-cta-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   background: var(--primary-color);
   color: #ffffff;
-  padding: 0.5rem 1.25rem;
-  border-radius: var(--border-radius);
+  padding: 0.55rem 1.25rem;
+  border-radius: var(--border-radius-sm);
   text-decoration: none;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   font-weight: 600;
   min-height: 44px;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.empty-cta-btn:hover {
+  background: var(--primary-color-hover);
+}
+
+.empty-cta-btn:active {
+  transform: scale(0.985);
 }
 
 .expenses-compact-list {
@@ -1062,34 +1213,30 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 .compact-expense-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  background: #ffffff;
+  gap: 0.8rem;
+  width: 100%;
+  background: var(--surface-card);
   border: 1px solid var(--surface-border);
   border-radius: var(--border-radius);
-  padding: 0.75rem 1rem;
+  padding: 0.72rem 0.95rem;
   cursor: pointer;
-  min-height: 56px;
-  transition: all 0.15s ease;
+  min-height: 58px;
+  font-family: inherit;
+  text-align: left;
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .compact-expense-item:hover {
   background: var(--surface-hover);
-  border-color: #CBD5E1;
+  border-color: var(--surface-border-strong);
 }
 
-.item-icon-box {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--surface-hover);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.category-emoji {
-  font-size: 1.25rem;
+.compact-expense-item:active {
+  transform: scale(0.99);
 }
 
 .item-details {
@@ -1100,7 +1247,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .item-menu-name {
-  font-size: 0.925rem;
+  font-size: 0.92rem;
   font-weight: 600;
   color: var(--text-main);
   white-space: nowrap;
@@ -1112,7 +1259,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1120,7 +1267,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .meta-dot {
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
 .item-amount-wrap {
@@ -1129,12 +1276,12 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .item-amount {
-  font-size: 1rem;
+  font-size: 0.96rem;
   font-weight: 700;
   color: var(--text-main);
 }
 
-/* Secondary monthly pill */
+/* Secondary monthly summary card */
 .secondary-monthly-pill {
   display: flex;
   justify-content: space-between;
@@ -1142,58 +1289,61 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   background: var(--surface-card);
   border: 1px solid var(--surface-border);
   border-radius: var(--border-radius);
-  padding: 0.75rem 1rem;
-  min-height: 44px;
+  padding: 0.85rem 1rem;
+  box-shadow: var(--shadow-xs);
+  min-height: 56px;
 }
 
 .pill-left {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.825rem;
+  gap: 0.7rem;
+}
+
+.pill-icon-wrap {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pill-text {
+  display: flex;
+  flex-direction: column;
 }
 
 .pill-label {
+  font-size: 0.74rem;
   color: var(--text-muted);
 }
 
 .pill-value {
+  font-size: 1rem;
   font-weight: 700;
-  color: var(--primary-color);
-}
-
-.pill-icon {
-  color: var(--text-muted);
+  color: var(--text-main);
 }
 
 .pill-link {
-  font-size: 0.775rem;
+  font-size: 0.8rem;
   color: var(--primary-color);
   text-decoration: none;
   font-weight: 600;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  min-height: 44px;
+  gap: 0.3rem;
+  min-height: 36px;
+  padding: 0 0.5rem;
+  border-radius: var(--border-radius-xs);
+  transition: background-color var(--transition-fast);
 }
 
-.cta-title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.section-title-left {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.section-title-text {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--text-main);
-  margin: 0;
+.pill-link:hover {
+  background: var(--primary-light);
 }
 
 /* Error & Offline State Cards */
@@ -1231,13 +1381,13 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 
 .state-icon-coral {
   color: var(--warning-coral);
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   flex-shrink: 0;
 }
 
 .state-icon-mango {
   color: var(--mango-dark);
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   flex-shrink: 0;
 }
 
@@ -1269,40 +1419,28 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .error-card {
-  border-color: rgba(220, 38, 38, 0.4);
+  border-color: rgba(200, 50, 43, 0.3);
   background: var(--warning-coral-light);
 }
 
 .offline-banner {
-  border-color: rgba(229, 169, 60, 0.45);
+  border-color: rgba(194, 132, 36, 0.35);
   background: var(--mango-light);
 }
 
 /* Skeletons */
-.skeleton-container {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
 .skeleton-budget-card {
-  height: 180px;
+  height: 200px;
   border-radius: var(--border-radius-lg);
 }
 
-.skeleton-actions {
-  display: flex;
-  gap: 0.75rem;
-}
-
-.skeleton-btn {
-  flex: 1;
-  height: 60px;
+.skeleton-action-card {
+  height: 68px;
   border-radius: var(--border-radius);
 }
 
 .skeleton-list-card {
-  height: 150px;
+  height: 220px;
   border-radius: var(--border-radius-lg);
 }
 </style>

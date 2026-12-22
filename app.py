@@ -865,7 +865,7 @@ def register_routes(app):
             mb.fixed_other = form.fixed_other.data or 0.0
             mb.fixed_other_note = form.fixed_other_note.data or None
             db.session.commit()
-            flash(f"บันทึกงบประมาณเดือน {month:02d}/{year} เรียบร้อยแล้ว ✅", "success")
+            flash(f"บันทึกงบประมาณเดือน {month:02d}/{year} เรียบร้อยแล้ว", "success")
             return redirect(url_for("monthly_budget", year=year, month=month))
 
         # ยอดรายจ่ายจริงของเดือนนี้

@@ -20,10 +20,10 @@ const percentage = computed(() => {
 const isOverBudget = computed(() => hasBudget.value && props.spentToday > props.dailyBudget)
 
 const statusColor = computed(() => {
-  if (!hasBudget.value) return '#94A3B8'
-  if (isOverBudget.value || percentage.value >= 90) return '#DC2626'
-  if (percentage.value >= 65) return '#E5A93C'
-  return '#1B4D3E'
+  if (!hasBudget.value) return '#858E8A'
+  if (isOverBudget.value || percentage.value >= 90) return '#C8322B'
+  if (percentage.value >= 65) return '#C28424'
+  return '#163E32'
 })
 </script>
 
@@ -125,7 +125,7 @@ const statusColor = computed(() => {
 .custom-progress :deep(.p-progressbar-value) {
   background-color: var(--progress-color);
   border-radius: var(--border-radius-full);
-  transition: width 0.35s ease, background-color 0.25s ease;
+  transition: width 520ms var(--ease-out-expo), background-color 260ms ease;
 }
 
 .budget-footer {

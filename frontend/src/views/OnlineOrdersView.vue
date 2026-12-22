@@ -280,7 +280,7 @@ onMounted(() => {
     </div>
 
     <!-- Orders List -->
-    <div v-else class="orders-list">
+    <TransitionGroup v-else name="list-motion" tag="div" class="orders-list">
       <article v-for="order in filteredOrders" :key="order.id" class="app-card order-card">
         <div class="order-top">
           <div class="order-meta">
@@ -352,7 +352,7 @@ onMounted(() => {
           </div>
         </div>
       </article>
-    </div>
+    </TransitionGroup>
 
     <!-- Add / Edit Dialog -->
     <Dialog

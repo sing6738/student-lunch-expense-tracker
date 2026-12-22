@@ -1,38 +1,38 @@
 @import 'primeicons/primeicons.css';
 
 :root {
-  /* Brand & Accent Tokens */
-  --primary-color: #1B4D3E;
-  --primary-color-hover: #143A2F;
-  --primary-color-active: #0F2D24;
-  --primary-light: #EBF4F0;
-  --primary-tint: rgba(27, 77, 62, 0.08);
+  /* Brand & Accent Tokens — Editorial Fintech (Warm Alabaster & Deep Forest) */
+  --primary-color: #163E32;
+  --primary-color-hover: #102F26;
+  --primary-color-active: #0B221B;
+  --primary-light: #EAF1EE;
+  --primary-tint: rgba(22, 62, 50, 0.07);
   --primary-text: #FFFFFF;
 
-  --mango-accent: #E5A93C;
-  --mango-light: #FEF6E9;
-  --mango-dark: #9A6212;
+  --mango-accent: #C28424;
+  --mango-light: #FAF3E6;
+  --mango-dark: #8C5B10;
 
   /* Semantic Status Tokens */
-  --success-color: #16A34A;
-  --success-light: #DCFCE7;
-  --warning-coral: #DC2626;
-  --warning-coral-light: #FEE2E2;
-  --info-color: #0284C7;
-  --info-light: #E0F2FE;
+  --success-color: #1E7A4C;
+  --success-light: #ECF6F0;
+  --warning-coral: #C8322B;
+  --warning-coral-light: #FDF2F1;
+  --info-color: #1D6FA5;
+  --info-light: #EBF4FA;
 
   /* Surface & Border Tokens */
-  --surface-ground: #FAF8F5;
+  --surface-ground: #F7F6F2;
   --surface-card: #FFFFFF;
-  --surface-subtle: #F4F0E8;
-  --surface-hover: #F4F0E8;
-  --surface-border: #EAE6DF;
-  --surface-border-strong: #D8D1C6;
+  --surface-subtle: #F0EEE8;
+  --surface-hover: #F2F0EA;
+  --surface-border: #E5E2DA;
+  --surface-border-strong: #CFCAC0;
 
   /* Text Tokens */
-  --text-main: #1F2423;
-  --text-muted: #5B6663;
-  --text-light: #8A9491;
+  --text-main: #181D1B;
+  --text-muted: #57605C;
+  --text-light: #858E8A;
 
   /* Typography */
   --font-sans: 'Plus Jakarta Sans', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -41,33 +41,42 @@
   /* Radii */
   --border-radius-xs: 6px;
   --border-radius-sm: 8px;
-  --border-radius: 14px;
-  --border-radius-lg: 20px;
+  --border-radius: 12px;
+  --border-radius-lg: 16px;
   --border-radius-full: 9999px;
 
-  /* Shadows */
-  --shadow-sm: 0 1px 3px rgba(27, 77, 62, 0.05), 0 1px 2px rgba(27, 77, 62, 0.03);
-  --shadow-md: 0 4px 14px rgba(27, 77, 62, 0.08);
-  --shadow-lg: 0 10px 28px rgba(27, 77, 62, 0.12);
+  /* Shadows — neutral layered elevation */
+  --shadow-xs: 0 1px 2px rgba(18, 28, 24, 0.04);
+  --shadow-sm: 0 1px 3px rgba(18, 28, 24, 0.05), 0 1px 2px rgba(18, 28, 24, 0.03);
+  --shadow-md: 0 6px 16px -4px rgba(18, 28, 24, 0.07), 0 2px 6px -1px rgba(18, 28, 24, 0.04);
+  --shadow-lg: 0 16px 32px -8px rgba(18, 28, 24, 0.12), 0 4px 10px -2px rgba(18, 28, 24, 0.05);
 
   /* Layout & Safe Areas */
   --container-max: 1080px;
-  --header-height: 62px;
+  --header-height: 60px;
   --mobile-nav-height: 64px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
 
-  /* Motion */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-fast: 150ms var(--ease-out);
-  --transition-base: 220ms var(--ease-out);
+  /* Motion Architecture */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --duration-instant: 110ms;
+  --duration-fast: 180ms;
+  --duration-base: 260ms;
+  --duration-slow: 480ms;
+
+  --ease-out: var(--ease-out-expo);
+  --transition-fast: var(--duration-fast) var(--ease-out-quart);
+  --transition-base: var(--duration-base) var(--ease-out-expo);
 
   /* PrimeVue Semantic Overrides */
   --p-primary-color: var(--primary-color);
   --p-primary-hover-color: var(--primary-color-hover);
   --p-primary-active-color: var(--primary-color-active);
   --p-primary-contrast-color: #FFFFFF;
-  --p-focus-ring-color: rgba(27, 77, 62, 0.25);
+  --p-focus-ring-color: rgba(22, 62, 50, 0.24);
 }
 
 *,
@@ -85,7 +94,7 @@ body {
   margin: 0;
   padding: 0;
   font-family: var(--font-sans);
-  font-size: 0.95rem;
+  font-size: 0.9375rem;
   line-height: 1.55;
   background-color: var(--surface-ground);
   color: var(--text-main);
@@ -101,11 +110,12 @@ body {
   min-height: 100vh;
 }
 
+/* Keep Thai vowels/tone marks clear with zero letter-spacing on headings */
 h1, h2, h3, h4 {
   font-family: var(--font-sans);
   color: var(--text-main);
-  letter-spacing: -0.015em;
-  line-height: 1.3;
+  letter-spacing: 0;
+  line-height: 1.35;
   margin-top: 0;
 }
 
@@ -148,29 +158,31 @@ p {
 }
 
 .page-title {
-  font-size: 1.45rem;
+  font-size: 1.4rem;
   font-weight: 700;
   color: var(--text-main);
   margin: 0;
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  letter-spacing: 0;
 }
 
 .page-subtitle {
   font-size: 0.875rem;
   color: var(--text-muted);
-  margin: 0.25rem 0 0;
+  margin: 0.2rem 0 0;
 }
 
 .section-title {
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 600;
   color: var(--text-main);
   margin: 0 0 0.75rem;
   display: flex;
   align-items: center;
   gap: 0.45rem;
+  letter-spacing: 0;
 }
 
 /* Card System */
@@ -197,18 +209,18 @@ p {
 
 .app-card--tinted {
   background: var(--primary-light);
-  border-color: rgba(27, 77, 62, 0.16);
+  border-color: rgba(22, 62, 50, 0.14);
 }
 
 /* Numeric & Currency Alignment */
 .tabular-nums,
 .stat-value {
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .stat-value {
   font-weight: 700;
-  letter-spacing: -0.02em;
 }
 
 /* Badges / Pills */
@@ -216,9 +228,9 @@ p {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.25rem 0.65rem;
+  padding: 0.22rem 0.62rem;
   border-radius: var(--border-radius-full);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -241,7 +253,7 @@ p {
 
 .badge-success {
   background: var(--success-light);
-  color: #15803D;
+  color: var(--success-color);
 }
 
 .badge-neutral {
@@ -277,7 +289,7 @@ p {
 
 /* Skeleton Loader */
 .skeleton {
-  background: linear-gradient(90deg, var(--surface-subtle) 25%, #FAF7F2 50%, var(--surface-subtle) 75%);
+  background: linear-gradient(90deg, var(--surface-subtle) 25%, #FAF9F6 50%, var(--surface-subtle) 75%);
   background-size: 200% 100%;
   animation: skeletonShimmer 1.4s ease-in-out infinite;
   border-radius: var(--border-radius-sm);
@@ -301,18 +313,187 @@ p {
 }
 
 /* ================================
+   Cohesive Motion Primitives
+   ================================ */
+
+/* Page route transition */
+.page-transition-enter-active {
+  transition: opacity 240ms var(--ease-out-expo), transform 240ms var(--ease-out-expo);
+}
+
+.page-transition-leave-active {
+  transition: opacity 150ms ease-out, transform 150ms ease-out;
+}
+
+.page-transition-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.page-transition-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+/* Centered modal transition (no overshoot) */
+.modal-fade-enter-active,
+.modal-fade-leave-active {
+  transition: opacity 200ms var(--ease-out-quart);
+}
+
+.modal-fade-enter-active .modal-panel,
+.modal-fade-leave-active .modal-panel {
+  transition: opacity 220ms var(--ease-out-expo), transform 240ms var(--ease-out-expo);
+}
+
+.modal-fade-enter-from,
+.modal-fade-leave-to {
+  opacity: 0;
+}
+
+.modal-fade-enter-from .modal-panel,
+.modal-fade-leave-to .modal-panel {
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+}
+
+/* Bottom sheet / responsive drawer transition */
+.sheet-slide-enter-active,
+.sheet-slide-leave-active {
+  transition: opacity 220ms var(--ease-out-quart);
+}
+
+.sheet-slide-enter-active .sheet-panel,
+.sheet-slide-leave-active .sheet-panel {
+  transition: transform 280ms var(--ease-out-expo), opacity 220ms var(--ease-out-expo);
+}
+
+.sheet-slide-enter-from,
+.sheet-slide-leave-to {
+  opacity: 0;
+}
+
+.sheet-slide-enter-from .sheet-panel,
+.sheet-slide-leave-to .sheet-panel {
+  transform: translateY(100%);
+}
+
+@media (min-width: 640px) {
+  .sheet-slide-enter-from .sheet-panel,
+  .sheet-slide-leave-to .sheet-panel {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+/* Zero-jump CSS grid accordion / collapsible panel */
+.collapse-wrapper {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 260ms var(--ease-out-expo), opacity 200ms ease;
+}
+
+.collapse-wrapper.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* TransitionGroup dynamic lists */
+.list-motion-enter-active {
+  transition: opacity 240ms var(--ease-out-expo), transform 240ms var(--ease-out-expo);
+}
+
+.list-motion-leave-active {
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+}
+
+.list-motion-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.list-motion-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.list-motion-move {
+  transition: transform 260ms var(--ease-out-expo);
+}
+
+/* Roulette vertical ticker transition */
+.ticker-flip-enter-active,
+.ticker-flip-leave-active {
+  transition: opacity 110ms var(--ease-out-quart), transform 110ms var(--ease-out-quart);
+}
+
+.ticker-flip-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+.ticker-flip-leave-to {
+  opacity: 0;
+  transform: translateY(-12px);
+}
+
+/* Stage swap transition (pre-spin / spinning / result) */
+.stage-fade-enter-active,
+.stage-fade-leave-active {
+  transition: opacity 220ms var(--ease-out-expo), transform 220ms var(--ease-out-expo);
+}
+
+.stage-fade-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.stage-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* Subtle section entrance stagger */
+.stagger-enter {
+  animation: staggerFadeUp 340ms var(--ease-out-expo) both;
+  animation-delay: calc(var(--stagger, 0) * 45ms);
+}
+
+@keyframes staggerFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ================================
    PrimeVue Component Overrides
    ================================ */
 .p-button {
   border-radius: var(--border-radius-sm);
   font-family: var(--font-sans);
   font-weight: 600;
-  transition: all var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
   gap: 0.45rem;
 }
 
 .p-button:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .p-button-primary,
@@ -374,7 +555,7 @@ p {
 .p-inputnumber-input:focus,
 .p-datepicker-input:focus {
   border-color: var(--primary-color) !important;
-  box-shadow: 0 0 0 3px rgba(27, 77, 62, 0.14) !important;
+  box-shadow: 0 0 0 3px rgba(22, 62, 50, 0.14) !important;
 }
 
 .p-dialog {
@@ -392,7 +573,7 @@ p {
 
 .p-progressbar-value {
   background-color: var(--primary-color);
-  transition: width 0.4s var(--ease-out);
+  transition: width 520ms var(--ease-out-expo), background-color 260ms ease;
 }
 
 /* Keep Toast clear of MobileNavBar on small screens */

@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import BrandMark from '@/components/common/BrandMark.vue'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
@@ -45,15 +46,17 @@ const handleLogin = async () => {
 
 <template>
   <div class="auth-page">
-    <div class="auth-card app-card">
+    <div class="auth-card app-card stagger-enter">
       <div class="auth-header">
-        <div class="auth-logo" aria-hidden="true">🍱</div>
+        <div class="auth-logo" aria-hidden="true">
+          <BrandMark :size="26" />
+        </div>
         <h1 class="auth-title">เข้าสู่ระบบ</h1>
-        <p class="auth-subtitle">เพื่อนคู่ใจคุมงบมื้อเที่ยงของนักเรียน</p>
+        <p class="auth-subtitle">เข้าสู่ระบบเพื่อจัดการรายจ่ายและงบประมาณอาหาร</p>
       </div>
 
       <Message v-if="justRegistered && !error" severity="success" :closable="false" class="auth-message">
-        สมัครสมาชิกสำเร็จแล้ว! กรุณาเข้าสู่ระบบ
+        สมัครสมาชิกสำเร็จแล้ว กรุณาเข้าสู่ระบบ
       </Message>
 
       <Message v-if="error" severity="error" :closable="false" class="auth-message">
@@ -135,13 +138,12 @@ const handleLogin = async () => {
   width: 56px;
   height: 56px;
   margin: 0 auto 0.85rem;
-  border-radius: var(--border-radius);
+  border-radius: 14px;
   background: var(--primary-color);
-  color: var(--mango-accent);
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.85rem;
   box-shadow: var(--shadow-sm);
 }
 

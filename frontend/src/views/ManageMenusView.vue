@@ -6,6 +6,7 @@ import { useFormat } from '@/composables/useFormat'
 import type { Menu } from '@/types/restaurant'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import InputText from 'primevue/inputtext'
 import Button from 'primevue/button'
 
@@ -87,8 +88,8 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
       </div>
 
       <router-link to="/what-to-eat" class="roulette-cta">
-        <i class="pi pi-sparkles"></i>
-        สุ่มเมนูวันนี้
+        <CategoryIcon name="shuffle" :size="16" />
+        <span>สุ่มเมนูวันนี้</span>
       </router-link>
     </div>
 

@@ -1,38 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <!-- Leafy Green Squircle Background -->
-  <rect x="24" y="24" width="464" height="464" rx="104" fill="#1B4D3E" />
-  <rect x="28" y="28" width="456" height="456" rx="100" stroke="#23654E" stroke-width="6" />
+  <!-- Deep Forest Squircle Background -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="#163E32" />
+  <rect x="28" y="28" width="456" height="456" rx="100" stroke="#25634F" stroke-width="6" />
 
-  <!-- Steam / Sparkles (Mango Gold) -->
-  <path d="M256 90 L261 106 L277 111 L261 116 L256 132 L251 116 L235 111 L251 106 Z" fill="#E5A93C" />
-  <path d="M185 105 L189 117 L201 121 L189 125 L185 137 L181 125 L169 121 L181 117 Z" fill="#E5A93C" opacity="0.9" />
-  <path d="M335 110 L339 122 L351 126 L339 130 L335 142 L331 130 L319 126 L331 122 Z" fill="#E5A93C" opacity="0.9" />
+  <!-- Subtle Rising Steam Strokes -->
+  <path d="M214 148 C206 126, 224 114, 216 92" stroke="#E5A93C" stroke-width="10" stroke-linecap="round" fill="none" opacity="0.9" />
+  <path d="M298 148 C290 126, 308 114, 300 92" stroke="#E5A93C" stroke-width="10" stroke-linecap="round" fill="none" opacity="0.9" />
 
   <!-- Rice Dome in Bowl -->
   <ellipse cx="256" cy="225" rx="130" ry="65" fill="#FFFFFF" />
 
   <!-- Food Topping: Egg & Garnish -->
   <ellipse cx="256" cy="210" rx="36" ry="28" fill="#E5A93C" />
-  <ellipse cx="250" cy="204" rx="16" ry="12" fill="#F59E0B" />
+  <ellipse cx="250" cy="204" rx="16" ry="12" fill="#C28424" />
   <!-- Scallions -->
-  <rect x="200" y="220" width="16" height="8" rx="4" fill="#2E7D32" transform="rotate(-15 200 220)" />
-  <rect x="300" y="215" width="16" height="8" rx="4" fill="#2E7D32" transform="rotate(20 300 215)" />
-  <rect x="220" y="235" width="14" height="7" rx="3.5" fill="#2E7D32" transform="rotate(30 220 235)" />
+  <rect x="200" y="220" width="16" height="8" rx="4" fill="#2E7D4F" transform="rotate(-15 200 220)" />
+  <rect x="300" y="215" width="16" height="8" rx="4" fill="#2E7D4F" transform="rotate(20 300 215)" />
+  <rect x="220" y="235" width="14" height="7" rx="3.5" fill="#2E7D4F" transform="rotate(30 220 235)" />
 
-  <!-- Bento / Food Bowl Body -->
-  <path d="M110 230 C110 350, 402 350, 402 230 Z" fill="#FAF8F5" />
+  <!-- Bowl Body -->
+  <path d="M110 230 C110 350, 402 350, 402 230 Z" fill="#F7F6F2" />
   <!-- Bowl Rim -->
-  <ellipse cx="256" cy="230" rx="146" ry="22" fill="#FAF8F5" stroke="#EAE6DF" stroke-width="4" />
+  <ellipse cx="256" cy="230" rx="146" ry="22" fill="#F7F6F2" stroke="#E5E2DA" stroke-width="4" />
   <ellipse cx="256" cy="230" rx="140" ry="16" stroke="#E5A93C" stroke-width="6" fill="none" />
 
   <!-- Bowl Stand/Foot -->
-  <rect x="196" y="340" width="120" height="20" rx="10" fill="#EAE6DF" />
+  <rect x="196" y="340" width="120" height="20" rx="10" fill="#E5E2DA" />
 
   <!-- Budget Baht Symbol Badge on Bowl -->
   <circle cx="256" cy="295" r="32" fill="#E5A93C" />
   <circle cx="256" cy="295" r="28" stroke="#FFFFFF" stroke-width="2.5" fill="none" opacity="0.8" />
   <!-- Baht 'B' symbol -->
-  <line x1="256" y1="274" x2="256" y2="316" stroke="#1B4D3E" stroke-width="4.5" stroke-linecap="round" />
-  <path d="M246 279 H259 C264 279, 268 283, 268 287 C268 291, 264 295, 259 295 H246 V279 Z" fill="#1B4D3E" />
-  <path d="M246 295 H260 C265 295, 270 299, 270 304 C270 309, 265 313, 260 313 H246 V295 Z" fill="#1B4D3E" />
+  <line x1="256" y1="274" x2="256" y2="316" stroke="#163E32" stroke-width="4.5" stroke-linecap="round" />
+  <path d="M246 279 H259 C264 279, 268 283, 268 287 C268 291, 264 295, 259 295 H246 V279 Z" fill="#163E32" />
+  <path d="M246 295 H260 C265 295, 270 299, 270 304 C270 309, 265 313, 260 313 H246 V295 Z" fill="#163E32" />
 </svg>

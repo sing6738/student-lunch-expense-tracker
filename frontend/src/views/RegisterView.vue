@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import BrandMark from '@/components/common/BrandMark.vue'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
@@ -68,11 +69,13 @@ const handleRegister = async () => {
 
 <template>
   <div class="auth-page">
-    <div class="auth-card app-card">
+    <div class="auth-card app-card stagger-enter">
       <div class="auth-header">
-        <div class="auth-logo" aria-hidden="true">🍱</div>
+        <div class="auth-logo" aria-hidden="true">
+          <BrandMark :size="26" />
+        </div>
         <h1 class="auth-title">สมัครสมาชิก</h1>
-        <p class="auth-subtitle">เริ่มต้นบันทึกค่าอาหารกลางวันและคุมงบง่ายๆ</p>
+        <p class="auth-subtitle">สร้างบัญชีเพื่อเริ่มต้นวางแผนและบันทึกค่าอาหารรายวัน</p>
       </div>
 
       <Message v-if="error" severity="error" :closable="false" class="auth-message">
@@ -183,13 +186,12 @@ const handleRegister = async () => {
   width: 56px;
   height: 56px;
   margin: 0 auto 0.85rem;
-  border-radius: var(--border-radius);
+  border-radius: 14px;
   background: var(--primary-color);
-  color: var(--mango-accent);
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.85rem;
   box-shadow: var(--shadow-sm);
 }
 

@@ -5,6 +5,7 @@ import { useExpensesStore } from '@/stores/expenses'
 import { useBudgetStore } from '@/stores/budget'
 import { useFormat } from '@/composables/useFormat'
 import ExpenseForm from '@/components/expense/ExpenseForm.vue'
+import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import { useToast } from 'primevue/usetoast'
 
 const router = useRouter()
@@ -116,57 +117,57 @@ function handleBackHome() {
 <template>
   <div class="add-expense-page">
     <!-- Success Modal Overlay -->
-    <div v-if="showSuccessModal" class="success-overlay" role="dialog" aria-modal="true" aria-labelledby="success-title">
-      <div class="success-card">
-        <div class="success-icon-wrap" :class="{ 'offline-icon-wrap': savedRecord?.isOffline }">
-          <span class="success-emoji">{{ savedRecord?.isOffline ? '📦' : '🎉' }}</span>
-        </div>
-        
-        <h2 id="success-title" class="success-title">
-          {{ savedRecord?.isOffline ? 'บันทึกรายการลงคิวแล้ว' : 'บันทึกเรียบร้อย!' }}
-        </h2>
-        
-        <!-- Offline sync status indicator badge -->
-        <div v-if="savedRecord?.isOffline" class="offline-sync-tag">
-          <span class="sync-dot"></span>
-          <span>รอซิงค์อัตโนมัติเมื่อออนไลน์</span>
-        </div>
-        <p v-else class="success-sub">
-          ข้อมูลมื้อเที่ยงถูกบันทึกเข้าระบบเรียบร้อยแล้ว
-        </p>
-
-        <!-- Summary Figures -->
-        <div class="success-summary-box">
-          <div class="summary-line">
-            <span class="label">ยอดที่บันทึก:</span>
-            <span class="value font-bold text-main">{{ formatTHB(savedRecord?.amount || 0) }}</span>
+    <Transition name="modal-fade">
+      <div v-if="showSuccessModal" class="success-overlay" role="dialog" aria-modal="true" aria-labelledby="success-title">
+        <div class="success-card modal-panel">
+          <div class="success-icon-wrap" :class="{ 'offline-icon-wrap': savedRecord?.isOffline }">
+            <i v-if="savedRecord?.isOffline" class="pi pi-cloud-upload success-vector-icon" aria-hidden="true"></i>
+            <CategoryIcon v-else name="check-draw" :size="32" />
           </div>
-          <div class="summary-line">
-            <span class="label">
-              {{ savedRecord?.isOffline ? 'งบคงเหลือคาดการณ์:' : 'งบคงเหลือวันนี้:' }}
-            </span>
-            <span 
-              class="value font-bold" 
-              :class="(savedRecord?.remainingBudget || 0) < 0 ? 'text-coral' : 'text-primary'"
-            >
-              {{ formatTHB(savedRecord?.remainingBudget || 0) }}
-            </span>
-          </div>
-        </div>
 
-        <!-- Action Buttons -->
-        <div class="success-actions">
-          <button type="button" class="action-btn-secondary" @click="handleAddAnother">
-            <i class="pi pi-plus"></i>
-            เพิ่มอีกรายการ
-          </button>
-          <button type="button" class="action-btn-primary" @click="handleBackHome">
-            <i class="pi pi-home"></i>
-            กลับหน้าวันนี้
-          </button>
+          <h2 id="success-title" class="success-title">
+            {{ savedRecord?.isOffline ? 'บันทึกลงคิวออฟไลน์แล้ว' : 'บันทึกรายการสำเร็จ' }}
+          </h2>
+
+          <div v-if="savedRecord?.isOffline" class="offline-sync-tag">
+            <i class="pi pi-clock" aria-hidden="true"></i>
+            <span>รอซิงค์อัตโนมัติเมื่อออนไลน์</span>
+          </div>
+          <p v-else class="success-sub">
+            ข้อมูลค่าอาหารถูกบันทึกเข้าระบบเรียบร้อยแล้ว
+          </p>
+
+          <div class="success-summary-box">
+            <div class="summary-line">
+              <span class="label">ยอดที่บันทึก</span>
+              <span class="value font-bold text-main tabular-nums">{{ formatTHB(savedRecord?.amount || 0) }}</span>
+            </div>
+            <div class="summary-line">
+              <span class="label">
+                {{ savedRecord?.isOffline ? 'งบคงเหลือคาดการณ์' : 'งบคงเหลือวันนี้' }}
+              </span>
+              <span
+                class="value font-bold tabular-nums"
+                :class="(savedRecord?.remainingBudget || 0) < 0 ? 'text-coral' : 'text-primary'"
+              >
+                {{ formatTHB(savedRecord?.remainingBudget || 0) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="success-actions">
+            <button type="button" class="action-btn-secondary" @click="handleAddAnother">
+              <i class="pi pi-plus" aria-hidden="true"></i>
+              <span>เพิ่มอีกรายการ</span>
+            </button>
+            <button type="button" class="action-btn-primary" @click="handleBackHome">
+              <i class="pi pi-home" aria-hidden="true"></i>
+              <span>กลับหน้าวันนี้</span>
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
 
     <!-- Header bar -->
     <div class="page-header-row">
@@ -284,7 +285,7 @@ function handleBackHome() {
 .success-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(18, 28, 24, 0.44);
   backdrop-filter: blur(4px);
   z-index: 100;
   display: flex;
@@ -294,49 +295,46 @@ function handleBackHome() {
 }
 
 .success-card {
-  background: #ffffff;
-  border-radius: 24px;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  border-radius: 20px;
   padding: 1.75rem 1.5rem;
   width: 100%;
   max-width: 360px;
   text-align: center;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-  animation: popIn 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
-@keyframes popIn {
-  from { transform: scale(0.85); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
+  box-shadow: var(--shadow-lg);
 }
 
 .success-icon-wrap {
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: #E8F5E9;
+  background: var(--success-light);
+  color: var(--success-color);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 0 auto 0.75rem;
+  margin: 0 auto 0.9rem;
 }
 
 .offline-icon-wrap {
   background: var(--mango-light);
+  color: var(--mango-dark);
 }
 
-.success-emoji {
-  font-size: 2rem;
+.success-vector-icon {
+  font-size: 1.65rem;
 }
 
 .success-title {
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   font-weight: 700;
-  color: var(--primary-color);
+  color: var(--text-main);
   margin: 0 0 0.25rem;
 }
 
 .success-sub {
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
   margin: 0 0 1.25rem;
 }
@@ -345,22 +343,14 @@ function handleBackHome() {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  background: #FEF3C7;
-  color: #B45309;
-  border: 1px solid #FDE68A;
-  padding: 0.25rem 0.65rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
+  background: var(--mango-light);
+  color: var(--mango-dark);
+  border: 1px solid rgba(194, 132, 36, 0.3);
+  padding: 0.28rem 0.7rem;
+  border-radius: var(--border-radius-full);
+  font-size: 0.78rem;
   font-weight: 600;
   margin: 0 auto 1.25rem;
-}
-
-.sync-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: #F59E0B;
-  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
 }
 
 .success-summary-box {

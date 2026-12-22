@@ -13,7 +13,7 @@ import MobileNavBar from '@/components/common/MobileNavBar.vue'
 
     <main class="main-content">
       <RouterView v-slot="{ Component }">
-        <Transition name="page-fade" mode="out-in">
+        <Transition name="page-transition" mode="out-in">
           <component :is="Component" />
         </Transition>
       </RouterView>
@@ -51,19 +51,5 @@ import MobileNavBar from '@/components/common/MobileNavBar.vue'
   .main-content {
     padding: 1.75rem 1.25rem 2.5rem;
   }
-}
-
-.page-fade-enter-active,
-.page-fade-leave-active {
-  transition: opacity 0.14s ease, transform 0.14s ease;
-}
-
-.page-fade-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
-
-.page-fade-leave-to {
-  opacity: 0;
 }
 </style>
