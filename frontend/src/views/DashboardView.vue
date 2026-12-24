@@ -560,6 +560,8 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+  width: 100%;
+  min-width: 0;
   max-width: 1040px;
   margin: 0 auto;
 }
@@ -590,8 +592,9 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 /* Responsive Dashboard Grid */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.15rem;
+  min-width: 0;
 }
 
 .skeleton-grid .col-main,
@@ -1028,6 +1031,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  min-width: 0;
 }
 
 .section-title-row {
@@ -1049,6 +1053,8 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   gap: 0.6rem;
   overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
   padding-bottom: 0.25rem;
   -webkit-overflow-scrolling: touch;
 }

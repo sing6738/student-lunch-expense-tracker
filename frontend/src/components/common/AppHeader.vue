@@ -252,6 +252,7 @@ function handleSync() {
   position: sticky;
   top: 0;
   z-index: 40;
+  width: 100%;
   background-color: var(--primary-color);
   color: #ffffff;
   padding: 0.55rem 1rem;

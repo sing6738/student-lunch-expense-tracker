@@ -47,6 +47,8 @@ useOffline(async () => {
   flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
+  width: 100%;
+  overflow-x: clip;
   position: relative;
   background-color: var(--surface-ground);
 }
@@ -57,6 +59,7 @@ useOffline(async () => {
   max-width: var(--container-max);
   margin: 0 auto;
   width: 100%;
+  min-width: 0;
   /* Ensure padding on mobile so content isn't covered by bottom nav */
   padding-bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 1.5rem);
 }
