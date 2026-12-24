@@ -47,6 +47,14 @@ const statusColor = computed(() => {
       :showValue="false"
       class="custom-progress"
       :style="{ '--progress-color': statusColor }"
+      :pt="{
+        value: {
+          style: {
+            width: '100%',
+            transform: `translate3d(${percentage - 100}%, 0, 0)`,
+          },
+        },
+      }"
     />
 
     <div class="budget-footer">
@@ -120,12 +128,14 @@ const statusColor = computed(() => {
   height: 0.75rem;
   border-radius: var(--border-radius-full);
   background: var(--surface-hover);
+  overflow: hidden;
 }
 
 .custom-progress :deep(.p-progressbar-value) {
   background-color: var(--progress-color);
   border-radius: var(--border-radius-full);
-  transition: width 520ms var(--ease-out-expo), background-color 260ms ease;
+  transition: transform 520ms var(--ease-out-expo), background-color 260ms ease;
+  will-change: transform;
 }
 
 .budget-footer {

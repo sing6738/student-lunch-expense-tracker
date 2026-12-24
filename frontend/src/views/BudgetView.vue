@@ -233,7 +233,7 @@ onMounted(() => {
   text-decoration: none;
   flex: 1;
   min-width: 160px;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 90ms) var(--ease-out-quart);
 }
 
 .link-btn.primary {

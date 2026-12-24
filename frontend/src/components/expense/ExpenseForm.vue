@@ -581,7 +581,7 @@ function handleSubmit() {
   color: var(--text-main);
   white-space: nowrap;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 90ms) var(--ease-out-quart);
   min-height: 44px;
   font-family: inherit;
 }
@@ -617,7 +617,7 @@ function handleSubmit() {
   min-height: 64px;
   text-align: left;
   font-family: inherit;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 90ms) var(--ease-out-quart);
 }
 
 .menu-chip-card:hover {

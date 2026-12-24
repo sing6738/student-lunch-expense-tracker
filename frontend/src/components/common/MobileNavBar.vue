@@ -64,11 +64,14 @@ const authStore = useAuthStore()
   right: 0;
   z-index: 45;
   background-color: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border-top: 1px solid var(--surface-border);
   box-shadow: 0 -4px 16px rgba(18, 28, 24, 0.05);
   padding-bottom: max(0.35rem, var(--safe-bottom));
+  /* Own compositor layer so the blur doesn't repaint on every scroll frame */
+  transform: translateZ(0);
+  contain: layout paint;
 }
 
 @media (min-width: 768px) {

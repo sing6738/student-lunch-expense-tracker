@@ -23,7 +23,17 @@ const routes = [
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  routes
+  routes,
+  scrollBehavior(to, _from, savedPosition) {
+    // Wait for the out-in page transition leave phase before scrolling
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (savedPosition) resolve(savedPosition)
+        else if (to.hash) resolve({ el: to.hash, behavior: 'smooth' })
+        else resolve({ top: 0, behavior: 'instant' })
+      }, 160)
+    })
+  }
 })
 
 router.beforeEach(async (to, _from, next) => {

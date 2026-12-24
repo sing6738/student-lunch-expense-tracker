@@ -179,7 +179,7 @@ async function saveBudget() {
   font-size: 0.825rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 90ms) var(--ease-out-quart);
 }
 
 .preset-chip:hover {

@@ -521,7 +521,10 @@ function toggleExcludeRecent() {
               </Transition>
             </div>
             <div class="spin-progress-track" aria-hidden="true">
-              <div class="spin-progress-fill" :style="{ width: `${spinProgressPercent}%` }"></div>
+              <div
+                class="spin-progress-fill"
+                :style="{ transform: `translate3d(${spinProgressPercent - 100}%, 0, 0)` }"
+              ></div>
             </div>
             <span class="spinning-hint">กำลังคัดเลือกเมนูจาก {{ eligibleMenus.length }} รายการ...</span>
           </div>
@@ -1161,10 +1164,12 @@ function toggleExcludeRecent() {
 }
 
 .spin-progress-fill {
+  width: 100%;
   height: 100%;
   background: var(--primary-color);
   border-radius: var(--border-radius-full);
-  transition: width 120ms linear;
+  transition: transform 120ms linear;
+  will-change: transform;
 }
 
 .spinning-hint {

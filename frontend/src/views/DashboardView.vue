@@ -354,7 +354,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
             <div
               class="progress-fill"
               :class="{ 'fill-over': isOverBudget, 'fill-near': isNearLimit, 'fill-good': !isOverBudget && !isNearLimit }"
-              :style="{ width: `${budgetUsagePercent}%` }"
+              :style="{ transform: `translate3d(${budgetUsagePercent - 100}%, 0, 0)` }"
             ></div>
           </div>
           <div class="progress-labels tabular-nums">
@@ -777,9 +777,11 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--border-radius-full);
-  transition: width 520ms var(--ease-out-expo), background-color 260ms ease;
+  transition: transform 520ms var(--ease-out-expo), background-color 260ms ease;
+  will-change: transform;
 }
 
 .fill-good {

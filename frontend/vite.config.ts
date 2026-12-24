@@ -33,8 +33,46 @@ function cleanStaleAssets() {
   }
 }
 
+
+/**
+ * Wrap every `:hover` rule in `@media (hover: hover) and (pointer: fine)` so
+ * hover styles only apply on real mouse/trackpad devices. Prevents "sticky
+ * hover" on touchscreens, where a tapped element keeps its hover state.
+ */
+function hoverOnlyOnPointerDevices() {
+  const MEDIA = '(hover: hover) and (pointer: fine)'
+  return {
+    postcssPlugin: 'hover-only-on-pointer-devices',
+    Rule(rule: any, { AtRule }: any) {
+      if (rule.__hoverProcessed || !rule.selector?.includes(':hover')) return
+      for (let p = rule.parent; p; p = p.parent) {
+        if (p.type === 'atrule' && (p.name === 'keyframes' || p.params?.includes('hover: hover'))) return
+      }
+      const hoverSel = rule.selectors.filter((s: string) => s.includes(':hover'))
+      const otherSel = rule.selectors.filter((s: string) => !s.includes(':hover'))
+      const media = new AtRule({ name: 'media', params: MEDIA })
+      const clone = rule.clone({ selectors: hoverSel })
+      clone.__hoverProcessed = true
+      media.append(clone)
+      rule.after(media)
+      if (otherSel.length) {
+        rule.selectors = otherSel
+        rule.__hoverProcessed = true
+      } else {
+        rule.remove()
+      }
+    }
+  }
+}
+hoverOnlyOnPointerDevices.postcss = true
+
 // https://vitejs.dev/config/
 export default defineConfig({
+  css: {
+    postcss: {
+      plugins: [hoverOnlyOnPointerDevices()]
+    }
+  },
   plugins: [
     cleanStaleAssets(),
     vue(),

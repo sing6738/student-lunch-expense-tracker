@@ -151,6 +151,14 @@ onMounted(() => {
             :showValue="false"
             class="summary-progress"
             :style="{ '--progress-color': progressColor }"
+            :pt="{
+              value: {
+                style: {
+                  width: '100%',
+                  transform: `translate3d(${variableUsedPercent - 100}%, 0, 0)`,
+                },
+              },
+            }"
           />
         </div>
       </div>
@@ -364,11 +372,14 @@ onMounted(() => {
   height: 0.85rem;
   border-radius: var(--border-radius-full);
   background: var(--surface-hover);
+  overflow: hidden;
 }
 
 .summary-progress :deep(.p-progressbar-value) {
   background-color: var(--progress-color);
   border-radius: var(--border-radius-full);
+  transition: transform 520ms var(--ease-out-expo), background-color 260ms ease;
+  will-change: transform;
 }
 
 .breakdown-grid {
