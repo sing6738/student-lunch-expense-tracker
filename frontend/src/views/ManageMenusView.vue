@@ -3,28 +3,48 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useFormat } from '@/composables/useFormat'
-import type { Menu } from '@/types/restaurant'
+import type { Menu, Restaurant } from '@/types/restaurant'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import InputText from 'primevue/inputtext'
+import InputNumber from 'primevue/inputnumber'
+import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
+import { useToast } from 'primevue/usetoast'
+import { useConfirm } from 'primevue/useconfirm'
 
 const router = useRouter()
 const restaurantsStore = useRestaurantsStore()
 const { formatTHB } = useFormat()
+const toast = useToast()
+const confirm = useConfirm()
 
 const searchQuery = ref('')
 const selectedRestaurantId = ref<number | 'all'>('all')
 const loadingMenus = ref(false)
 const loadError = ref<string | null>(null)
 
+// Restaurant modal state
+const showRestaurantDialog = ref(false)
+const editingRestaurant = ref<Restaurant | null>(null)
+const restaurantName = ref('')
+const savingRestaurant = ref(false)
+
+// Menu modal state
+const showMenuDialog = ref(false)
+const menuRestaurantId = ref<number | null>(null)
+const editingMenu = ref<Menu | null>(null)
+const menuName = ref('')
+const menuPrice = ref<number>(0)
+const savingMenu = ref(false)
+
 async function loadAllMenus() {
   loadingMenus.value = true
   loadError.value = null
   try {
     const restaurants = await restaurantsStore.fetchRestaurants()
-    await Promise.all(restaurants.map((r) => restaurantsStore.fetchMenus(r.id)))
+    await Promise.all(restaurants.map((r) => restaurantsStore.fetchMenus(r.id, true)))
   } catch (err: any) {
     loadError.value = err?.response?.data?.error?.message || 'ไม่สามารถโหลดข้อมูลร้านอาหารและเมนูได้'
   } finally {
@@ -72,6 +92,146 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
     }
   })
 }
+
+function openAddRestaurant() {
+  editingRestaurant.value = null
+  restaurantName.value = ''
+  showRestaurantDialog.value = true
+}
+
+function openEditRestaurant(r: Restaurant) {
+  editingRestaurant.value = r
+  restaurantName.value = r.name
+  showRestaurantDialog.value = true
+}
+
+async function saveRestaurant() {
+  const name = restaurantName.value.trim()
+  if (!name) {
+    toast.add({ severity: 'warn', summary: 'กรุณาระบุชื่อร้าน', life: 2500 })
+    return
+  }
+  savingRestaurant.value = true
+  try {
+    if (editingRestaurant.value) {
+      await restaurantsStore.updateRestaurant(editingRestaurant.value.id, name)
+      toast.add({ severity: 'success', summary: 'แก้ไขชื่อร้านสำเร็จ', life: 2500 })
+    } else {
+      await restaurantsStore.createRestaurant(name)
+      toast.add({ severity: 'success', summary: 'เพิ่มร้านอาหารสำเร็จ', life: 2500 })
+    }
+    showRestaurantDialog.value = false
+  } catch (err: any) {
+    toast.add({
+      severity: 'error',
+      summary: 'บันทึกไม่สำเร็จ',
+      detail: err?.response?.data?.error?.message || 'เกิดข้อผิดพลาด',
+      life: 3500
+    })
+  } finally {
+    savingRestaurant.value = false
+  }
+}
+
+function confirmDeleteRestaurant(r: Restaurant) {
+  confirm.require({
+    message: `ต้องการลบร้าน "${r.name}" และเมนูทั้งหมดในร้านนี้ใช่หรือไม่?`,
+    header: 'ยืนยันการลบร้านอาหาร',
+    icon: 'pi pi-exclamation-triangle',
+    acceptLabel: 'ลบร้าน',
+    rejectLabel: 'ยกเลิก',
+    acceptClass: 'p-button-danger',
+    accept: async () => {
+      try {
+        await restaurantsStore.deleteRestaurant(r.id)
+        if (selectedRestaurantId.value === r.id) selectedRestaurantId.value = 'all'
+        toast.add({ severity: 'success', summary: 'ลบร้านอาหารสำเร็จ', life: 2500 })
+      } catch (err: any) {
+        toast.add({
+          severity: 'error',
+          summary: 'ลบไม่สำเร็จ',
+          detail: err?.response?.data?.error?.message || 'ร้านนี้อาจมีประวัติรายจ่ายอ้างอิงอยู่',
+          life: 4000
+        })
+      }
+    }
+  })
+}
+
+function openAddMenu(restaurantId: number) {
+  menuRestaurantId.value = restaurantId
+  editingMenu.value = null
+  menuName.value = ''
+  menuPrice.value = 0
+  showMenuDialog.value = true
+}
+
+function openEditMenu(restaurantId: number, menu: Menu) {
+  menuRestaurantId.value = restaurantId
+  editingMenu.value = menu
+  menuName.value = menu.name
+  menuPrice.value = menu.price
+  showMenuDialog.value = true
+}
+
+async function saveMenu() {
+  if (!menuRestaurantId.value) return
+  const name = menuName.value.trim()
+  if (!name) {
+    toast.add({ severity: 'warn', summary: 'กรุณาระบุชื่อเมนู', life: 2500 })
+    return
+  }
+  savingMenu.value = true
+  try {
+    if (editingMenu.value) {
+      await restaurantsStore.updateMenu(menuRestaurantId.value, editingMenu.value.id, {
+        name,
+        price: Number(menuPrice.value || 0),
+      })
+      toast.add({ severity: 'success', summary: 'แก้ไขเมนูสำเร็จ', life: 2500 })
+    } else {
+      await restaurantsStore.createMenu(menuRestaurantId.value, {
+        name,
+        price: Number(menuPrice.value || 0),
+      })
+      toast.add({ severity: 'success', summary: 'เพิ่มเมนูสำเร็จ', life: 2500 })
+    }
+    showMenuDialog.value = false
+  } catch (err: any) {
+    toast.add({
+      severity: 'error',
+      summary: 'บันทึกไม่สำเร็จ',
+      detail: err?.response?.data?.error?.message || 'เกิดข้อผิดพลาด',
+      life: 3500
+    })
+  } finally {
+    savingMenu.value = false
+  }
+}
+
+function confirmDeleteMenu(restaurantId: number, menu: Menu) {
+  confirm.require({
+    message: `ต้องการลบเมนู "${menu.name}" (${formatTHB(menu.price)}) ใช่หรือไม่?`,
+    header: 'ยืนยันการลบเมนู',
+    icon: 'pi pi-exclamation-triangle',
+    acceptLabel: 'ลบเมนู',
+    rejectLabel: 'ยกเลิก',
+    acceptClass: 'p-button-danger',
+    accept: async () => {
+      try {
+        await restaurantsStore.deleteMenu(restaurantId, menu.id)
+        toast.add({ severity: 'success', summary: 'ลบเมนูสำเร็จ', life: 2500 })
+      } catch (err: any) {
+        toast.add({
+          severity: 'error',
+          summary: 'ลบไม่สำเร็จ',
+          detail: err?.response?.data?.error?.message || 'เมนูนี้อาจมีประวัติรายจ่ายอ้างอิงอยู่',
+          life: 4000
+        })
+      }
+    }
+  })
+}
 </script>
 
 <template>
@@ -83,14 +243,23 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
         </div>
         <div>
           <h1 class="page-title">ร้านอาหารและเมนู</h1>
-          <p class="page-subtitle">ดูรายการร้านค้าและเมนูในโรงอาหารทั้งหมด ({{ totalMenuCount }} เมนู)</p>
+          <p class="page-subtitle">จัดการร้านค้าและเมนูทั้งหมด ({{ totalMenuCount }} เมนู)</p>
         </div>
       </div>
 
-      <router-link to="/what-to-eat" class="roulette-cta">
-        <CategoryIcon name="shuffle" :size="16" />
-        <span>สุ่มเมนูวันนี้</span>
-      </router-link>
+      <div class="header-actions">
+        <Button
+          type="button"
+          label="เพิ่มร้านค้า"
+          icon="pi pi-plus"
+          size="small"
+          @click="openAddRestaurant"
+        />
+        <router-link to="/what-to-eat" class="roulette-cta">
+          <CategoryIcon name="shuffle" :size="16" />
+          <span>สุ่มเมนู</span>
+        </router-link>
+      </div>
     </div>
 
     <!-- Search & Restaurant Filter -->
@@ -142,7 +311,7 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
       <EmptyState
         icon="pi pi-shop"
         title="ไม่พบร้านอาหารหรือเมนูที่ค้นหา"
-        message="ลองเปลี่ยนคำค้นหา หรือเลือกดูร้านอาหารทั้งหมด"
+        message="ลองเปลี่ยนคำค้นหา หรือเพิ่มร้านอาหารใหม่"
         actionLabel="ล้างการค้นหา"
         actionIcon="pi pi-refresh"
         :onAction="() => { searchQuery = ''; selectedRestaurantId = 'all' }"
@@ -159,25 +328,41 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
         <div class="restaurant-header">
           <div class="r-title-wrap">
             <h2 class="r-name">{{ restaurant.name }}</h2>
-            <span class="badge" :class="restaurant.is_active ? 'badge-success' : 'badge-neutral'">
-              {{ restaurant.is_active ? 'เปิดให้บริการ' : 'ปิดชั่วคราว' }}
-            </span>
+            <span class="menu-count">{{ restaurant.menus.length }} เมนู</span>
           </div>
-          <span class="menu-count">{{ restaurant.menus.length }} เมนู</span>
+          <div class="r-actions">
+            <button type="button" class="icon-btn" title="เพิ่มเมนู" @click="openAddMenu(restaurant.id)">
+              <i class="pi pi-plus"></i>
+            </button>
+            <button type="button" class="icon-btn" title="แก้ไขชื่อร้าน" @click="openEditRestaurant(restaurant)">
+              <i class="pi pi-pencil"></i>
+            </button>
+            <button type="button" class="icon-btn danger" title="ลบร้าน" @click="confirmDeleteRestaurant(restaurant)">
+              <i class="pi pi-trash"></i>
+            </button>
+          </div>
         </div>
 
         <div v-if="restaurant.menus.length === 0" class="no-menus">
           ยังไม่มีรายการเมนูในร้านนี้
+          <div class="mt-2">
+            <Button label="เพิ่มเมนูแรก" icon="pi pi-plus" size="small" text @click="openAddMenu(restaurant.id)" />
+          </div>
         </div>
 
         <ul v-else class="menu-list">
           <li v-for="menu in restaurant.menus" :key="menu.id" class="menu-row">
             <div class="menu-info">
               <span class="menu-name">{{ menu.name }}</span>
-              <span v-if="!menu.is_active" class="badge badge-neutral">หมด/งดขาย</span>
             </div>
             <div class="menu-right">
               <strong class="menu-price tabular-nums">{{ formatTHB(menu.price) }}</strong>
+              <button type="button" class="icon-btn sm" title="แก้ไขเมนู" @click="openEditMenu(restaurant.id, menu)">
+                <i class="pi pi-pencil"></i>
+              </button>
+              <button type="button" class="icon-btn sm danger" title="ลบเมนู" @click="confirmDeleteMenu(restaurant.id, menu)">
+                <i class="pi pi-trash"></i>
+              </button>
               <button
                 type="button"
                 class="quick-log-btn"
@@ -192,6 +377,52 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
         </ul>
       </section>
     </div>
+
+    <!-- Restaurant Dialog -->
+    <Dialog
+      v-model:visible="showRestaurantDialog"
+      :header="editingRestaurant ? 'แก้ไขชื่อร้านอาหาร' : 'เพิ่มร้านอาหารใหม่'"
+      modal
+      :style="{ width: 'min(92vw, 420px)' }"
+    >
+      <div class="dialog-form">
+        <label class="form-label" for="restaurant-name-input">ชื่อร้านอาหาร</label>
+        <InputText
+          id="restaurant-name-input"
+          v-model="restaurantName"
+          placeholder="เช่น ร้านป้าสมศรี"
+          fluid
+          @keyup.enter="saveRestaurant"
+        />
+      </div>
+      <template #footer>
+        <Button label="ยกเลิก" text severity="secondary" @click="showRestaurantDialog = false" />
+        <Button label="บันทึก" icon="pi pi-check" :loading="savingRestaurant" @click="saveRestaurant" />
+      </template>
+    </Dialog>
+
+    <!-- Menu Dialog -->
+    <Dialog
+      v-model:visible="showMenuDialog"
+      :header="editingMenu ? 'แก้ไขเมนูอาหาร' : 'เพิ่มเมนูใหม่'"
+      modal
+      :style="{ width: 'min(92vw, 420px)' }"
+    >
+      <div class="dialog-form">
+        <div class="form-group">
+          <label class="form-label" for="menu-name-input">ชื่อเมนู</label>
+          <InputText id="menu-name-input" v-model="menuName" placeholder="เช่น ข้าวกะเพราหมูกรอบ" fluid />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="menu-price-input">ราคา (บาท)</label>
+          <InputNumber id="menu-price-input" v-model="menuPrice" :min="0" :step="5" suffix=" บาท" fluid />
+        </div>
+      </div>
+      <template #footer>
+        <Button label="ยกเลิก" text severity="secondary" @click="showMenuDialog = false" />
+        <Button label="บันทึก" icon="pi pi-check" :loading="savingMenu" @click="saveMenu" />
+      </template>
+    </Dialog>
   </div>
 </template>
 
@@ -219,6 +450,13 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
   gap: 0.75rem;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .header-icon {
   width: 44px;
   height: 44px;
@@ -235,14 +473,14 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
 .roulette-cta {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.55rem 1rem;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
   border-radius: var(--border-radius);
   background: var(--mango-light);
   border: 1px solid var(--mango-accent);
   color: var(--mango-dark);
   text-decoration: none;
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   font-weight: 700;
 }
 
@@ -346,6 +584,41 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
   flex-wrap: wrap;
 }
 
+.r-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--surface-border);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+
+.icon-btn.sm {
+  width: 28px;
+  height: 28px;
+}
+
+.icon-btn:hover {
+  color: var(--primary-color);
+  border-color: var(--primary-color);
+}
+
+.icon-btn.danger:hover {
+  color: var(--warning-coral);
+  border-color: var(--warning-coral);
+}
+
 .r-name {
   margin: 0;
   font-size: 1.05rem;
@@ -364,6 +637,10 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
   text-align: center;
   color: var(--text-muted);
   font-size: 0.85rem;
+}
+
+.mt-2 {
+  margin-top: 0.5rem;
 }
 
 .menu-list {
@@ -389,40 +666,43 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .menu-name {
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menu-right {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.35rem;
   flex-shrink: 0;
 }
 
 .menu-price {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   color: var(--primary-color);
+  margin-right: 0.15rem;
 }
 
 .quick-log-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  min-height: 34px;
-  padding: 0.25rem 0.65rem;
+  min-height: 30px;
+  padding: 0.2rem 0.55rem;
   border-radius: var(--border-radius-full);
   border: 1px solid var(--primary-color);
   background: var(--surface-card);
   color: var(--primary-color);
   font-family: inherit;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -430,5 +710,12 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
 .quick-log-btn:hover {
   background: var(--primary-color);
   color: #ffffff;
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding-top: 0.25rem;
 }
 </style>

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { Doughnut } from 'vue-chartjs'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
-import { EXPENSE_CATEGORIES, CATEGORY_COLORS } from '@/utils/constants'
+import { getCategoryMeta } from '@/utils/constants'
 import { formatTHB } from '@/utils/currency'
 
 ChartJS.register(ArcElement, Tooltip, Legend)
@@ -22,12 +22,9 @@ const totalAmount = computed(() => props.data.reduce((sum, item) => sum + item.a
 const hasData = computed(() => props.data.length > 0 && totalAmount.value > 0)
 
 const chartData = computed(() => {
-  const labels = props.data.map((d) => {
-    const cat = EXPENSE_CATEGORIES.find((c) => c.value === d.category)
-    return cat ? cat.label : 'อื่นๆ'
-  })
+  const labels = props.data.map((d) => getCategoryMeta(d.category).label)
 
-  const colors = props.data.map((d) => CATEGORY_COLORS[d.category] || CATEGORY_COLORS['other'])
+  const colors = props.data.map((d) => getCategoryMeta(d.category).color)
 
   return {
     labels,

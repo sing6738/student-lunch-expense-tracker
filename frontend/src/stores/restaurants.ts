@@ -38,6 +38,53 @@ export const useRestaurantsStore = defineStore('restaurants', () => {
     return data
   }
 
+  async function createRestaurant(name: string): Promise<Restaurant> {
+    const res = await restaurantsApi.createRestaurant({ name })
+    const created = res.data.data!
+    restaurants.value = [...restaurants.value, created].sort((a, b) => a.name.localeCompare(b.name, 'th'))
+    menusByRestaurant.value[created.id] = []
+    return created
+  }
+
+  async function updateRestaurant(id: number, name: string): Promise<Restaurant> {
+    const res = await restaurantsApi.updateRestaurant(id, { name })
+    const updated = res.data.data!
+    restaurants.value = restaurants.value
+      .map((r) => (r.id === id ? updated : r))
+      .sort((a, b) => a.name.localeCompare(b.name, 'th'))
+    return updated
+  }
+
+  async function deleteRestaurant(id: number): Promise<void> {
+    await restaurantsApi.deleteRestaurant(id)
+    restaurants.value = restaurants.value.filter((r) => r.id !== id)
+    delete menusByRestaurant.value[id]
+  }
+
+  async function createMenu(restaurantId: number, data: { name: string; price: number }): Promise<Menu> {
+    const res = await restaurantsApi.createMenu(restaurantId, data)
+    const created = res.data.data!
+    const current = menusByRestaurant.value[restaurantId] || []
+    menusByRestaurant.value[restaurantId] = [...current, created].sort((a, b) => a.name.localeCompare(b.name, 'th'))
+    return created
+  }
+
+  async function updateMenu(restaurantId: number, menuId: number, data: { name?: string; price?: number }): Promise<Menu> {
+    const res = await restaurantsApi.updateMenu(menuId, data)
+    const updated = res.data.data!
+    const current = menusByRestaurant.value[restaurantId] || []
+    menusByRestaurant.value[restaurantId] = current
+      .map((m) => (m.id === menuId ? updated : m))
+      .sort((a, b) => a.name.localeCompare(b.name, 'th'))
+    return updated
+  }
+
+  async function deleteMenu(restaurantId: number, menuId: number): Promise<void> {
+    await restaurantsApi.deleteMenu(menuId)
+    const current = menusByRestaurant.value[restaurantId] || []
+    menusByRestaurant.value[restaurantId] = current.filter((m) => m.id !== menuId)
+  }
+
   return {
     restaurants,
     menusByRestaurant,
@@ -45,6 +92,12 @@ export const useRestaurantsStore = defineStore('restaurants', () => {
     error,
     activeRestaurants,
     fetchRestaurants,
-    fetchMenus
+    fetchMenus,
+    createRestaurant,
+    updateRestaurant,
+    deleteRestaurant,
+    createMenu,
+    updateMenu,
+    deleteMenu,
   }
 })

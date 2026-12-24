@@ -9,5 +9,5 @@ export const expensesApi = {
   createBatch: (data: { expenses: ExpenseFormData[] }) => apiClient.post<ApiResponse<{ ids: number[] }>>('/expenses/batch', data),
   update: (id: number, data: Partial<ExpenseFormData>) => apiClient.put<ApiResponse<{ id: number }>>(`/expenses/${id}`, data),
   delete: (id: number) => apiClient.delete<ApiResponse>(`/expenses/${id}`),
-  exportCsv: () => apiClient.get('/expenses/export', { responseType: 'blob' }),
+  exportCsv: (params?: Record<string, any>) => apiClient.get('/expenses/export', { params, responseType: 'blob' }),
 }

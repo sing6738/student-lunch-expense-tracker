@@ -30,7 +30,7 @@ router.beforeEach(async (to, _from, next) => {
   const authStore = useAuthStore()
   
   // Wait for auth to initialize if needed
-  if (!authStore.isAuthenticated && authStore.token) {
+  if (!authStore.user && authStore.token) {
     try {
       await authStore.fetchMe()
     } catch {

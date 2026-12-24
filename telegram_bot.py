@@ -1,13 +1,14 @@
 """Long-polling Telegram bot for the Lunch Expense App.
 
 Run as a separate process: ``python telegram_bot.py``.
-The bot only accepts private chats and links each chat to an existing app account.
+The bot only accepts private chats and links each chat using a one-time code
+generated from the user's Profile page (never share your password in chat!).
 """
 import json
 import os
 import re
 import time
-from datetime import date
+from datetime import timezone
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -17,16 +18,26 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from app import app
-from models import Expense, Menu, Restaurant, TelegramLink, User, db
+from models import (
+    Expense,
+    Menu,
+    Restaurant,
+    TelegramLink,
+    TelegramLinkCode,
+    bangkok_today,
+    db,
+    utc_now,
+)
 
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 API = f"https://api.telegram.org/bot{TOKEN}" if TOKEN else None
 HELP = (
     "สวัสดีครับ ผมช่วยบันทึกค่าอาหารได้\n\n"
-    "1) เชื่อมบัญชี: /link ชื่อผู้ใช้ รหัสผ่าน\n"
+    "1) เชื่อมบัญชี (ปลอดภัย): สร้างรหัส 6 หลักในหน้าโปรไฟล์ของเว็บ แล้วส่ง /link รหัส\n"
     "2) บันทึก: ข้าวกะเพรา 55\n"
-    "3) ดูยอด: /summary\n\n"
+    "3) คำสั่งดูยอด: /today, /budget, /summary\n"
+    "4) ยกเลิกรายการล่าสุด: /undo\n\n"
     "คำสั่งอื่น: /help, /unlink\n"
     "กรุณาใช้ในแชตส่วนตัวกับบอทเท่านั้น"
 )
@@ -46,11 +57,6 @@ def reply(chat_id, text):
     telegram("sendMessage", {"chat_id": chat_id, "text": text})
 
 
-def parse_link(text):
-    parts = text.split(maxsplit=2)
-    return (parts[1], parts[2]) if len(parts) == 3 else (None, None)
-
-
 def default_menu():
     restaurant = Restaurant.query.filter_by(name="Telegram Bot").first()
     if not restaurant:
@@ -63,6 +69,47 @@ def default_menu():
         db.session.add(menu)
         db.session.flush()
     return menu
+
+
+def _infer_category(note: str) -> str:
+    n = (note or "").lower()
+    if any(k in n for k in ("ก๋วยเตี๋ยว", "บะหมี่", "เส้น", "ราดหน้า", "ผัดซีอิ๊ว")):
+        return "noodle"
+    if any(k in n for k in ("น้ำ", "ชา", "กาแฟ", "นม", "โกโก้", "โอวันติน")):
+        return "drink"
+    if any(k in n for k in ("ผลไม้", "แตงโม", "มะม่วง")):
+        return "fruit"
+    if any(k in n for k in ("ขนม", "ทอด", "ลูกชิ้น", "ไส้กรอก", "เฟรนช์ฟรายส์", "ปัง")):
+        return "snack"
+    return "rice"
+
+
+def _is_expired(expires_at) -> bool:
+    if expires_at is None:
+        return True
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at < utc_now()
+
+
+def _link_with_code(chat_id, code_raw):
+    code = (code_raw or "").strip().upper()
+    entry = TelegramLinkCode.query.filter_by(code=code, used_at=None).first()
+    if not entry or _is_expired(entry.expires_at):
+        reply(chat_id, "รหัสไม่ถูกต้องหรือหมดอายุแล้ว กรุณาสร้างรหัสใหม่จากหน้าโปรไฟล์ในเว็บ")
+        return
+
+    existing = TelegramLink.query.filter_by(chat_id=chat_id).first()
+    if existing:
+        db.session.delete(existing)
+    old_link = TelegramLink.query.filter_by(user_id=entry.user_id).first()
+    if old_link:
+        db.session.delete(old_link)
+
+    entry.used_at = utc_now()
+    db.session.add(TelegramLink(user_id=entry.user_id, chat_id=chat_id))
+    db.session.commit()
+    reply(chat_id, f"เชื่อมกับบัญชี {entry.user.username} สำเร็จแล้ว! ลองส่ง: ข้าวกะเพรา 55")
 
 
 def handle_message(message):
@@ -86,34 +133,71 @@ def handle_message(message):
         reply(chat_id, "ยกเลิกการเชื่อมบัญชีแล้ว")
         return
     if text.startswith("/link"):
-        username, password = parse_link(text)
-        if not username or not password:
-            reply(chat_id, "รูปแบบ: /link ชื่อผู้ใช้ รหัสผ่าน")
+        parts = text.split()
+        if len(parts) == 2:
+            _link_with_code(chat_id, parts[1])
             return
-        user = User.query.filter_by(username=username).first()
-        if not user or not user.check_password(password):
-            reply(chat_id, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
-            return
-        existing = TelegramLink.query.filter_by(chat_id=chat_id).first()
-        if existing:
-            db.session.delete(existing)
-        old_link = TelegramLink.query.filter_by(user_id=user.id).first()
-        if old_link:
-            db.session.delete(old_link)
-        db.session.add(TelegramLink(user_id=user.id, chat_id=chat_id))
-        db.session.commit()
-        reply(chat_id, f"เชื่อมกับบัญชี {user.username} สำเร็จ ลองส่ง: ข้าวกะเพรา 55")
+        reply(
+            chat_id,
+            "เพื่อความปลอดภัย บอทไม่รับรหัสผ่านทางแชตแล้วครับ\n"
+            "กรุณาไปที่หน้าโปรไฟล์ในเว็บ → กดสร้างรหัสเชื่อม Telegram → แล้วส่ง /link รหัส6หลัก",
+        )
         return
 
     link = TelegramLink.query.filter_by(chat_id=chat_id).first()
     if not link:
-        reply(chat_id, "กรุณาเชื่อมบัญชีก่อนด้วย /link ชื่อผู้ใช้ รหัสผ่าน")
+        reply(chat_id, "กรุณาเชื่อมบัญชีก่อนด้วยรหัส 6 หลักจากหน้าโปรไฟล์ในเว็บ: /link รหัส")
         return
+
+    today = bangkok_today()
+    if text == "/today":
+        total = db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == link.user_id,
+            Expense.expense_date == today,
+        ).scalar() or 0
+        reply(chat_id, f"ยอดใช้จ่ายวันนี้ ({today.isoformat()}): {total:,.2f} บาท")
+        return
+
+    if text == "/budget":
+        total = db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == link.user_id,
+            Expense.expense_date == today,
+        ).scalar() or 0
+        daily = link.user.daily_budget or 0
+        if daily <= 0:
+            reply(chat_id, f"วันนี้ใช้ไป {total:,.2f} บาท (ยังไม่ได้ตั้งงบรายวัน)")
+        else:
+            remaining = daily - total
+            status = "เกินงบ" if remaining < 0 else "คงเหลือ"
+            reply(
+                chat_id,
+                f"งบรายวัน: {daily:,.2f} บาท\n"
+                f"ใช้ไปแล้ว: {total:,.2f} บาท\n"
+                f"{status}: {abs(remaining):,.2f} บาท",
+            )
+        return
+
+    if text == "/undo":
+        latest = (
+            Expense.query.filter_by(user_id=link.user_id)
+            .order_by(Expense.created_at.desc(), Expense.id.desc())
+            .first()
+        )
+        if not latest:
+            reply(chat_id, "ยังไม่มีรายการให้ยกเลิกครับ")
+            return
+        desc = latest.note or (latest.menu.menu_name if latest.menu else "รายการ")
+        price = latest.price
+        db.session.delete(latest)
+        db.session.commit()
+        reply(chat_id, f"ยกเลิกรายการล่าสุดแล้ว: {desc} ({price:,.2f} บาท)")
+        return
+
     if text == "/summary":
         total = db.session.query(db.func.sum(Expense.price)).filter(
             Expense.user_id == link.user_id,
-            db.extract("year", Expense.expense_date) == date.today().year,
-            db.extract("month", Expense.expense_date) == date.today().month,
+            db.extract("year", Expense.expense_date) == today.year,
+            db.extract("month", Expense.expense_date) == today.month,
         ).scalar() or 0
         reply(chat_id, f"ยอดค่าอาหารเดือนนี้: {total:,.2f} บาท")
         return
@@ -128,7 +212,14 @@ def handle_message(message):
         reply(chat_id, "ราคาต้องมากกว่า 0 บาท")
         return
     menu = default_menu()
-    expense = Expense(user_id=link.user_id, menu_id=menu.id, price=amount, category="อาหาร", note=note)
+    expense = Expense(
+        user_id=link.user_id,
+        menu_id=menu.id,
+        price=amount,
+        category=_infer_category(note),
+        note=note,
+        expense_date=today,
+    )
     db.session.add(expense)
     db.session.commit()
     reply(chat_id, f"บันทึก {note} {amount:,.2f} บาท เรียบร้อย")

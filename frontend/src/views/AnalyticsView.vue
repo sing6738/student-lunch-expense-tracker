@@ -1,20 +1,38 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useAnalyticsStore } from '@/stores/analytics'
 import { useFormat } from '@/composables/useFormat'
-import { EXPENSE_CATEGORIES, CATEGORY_COLORS } from '@/utils/constants'
+import { getCategoryMeta } from '@/utils/constants'
 import ExpenseChart from '@/components/analytics/ExpenseChart.vue'
 import CategoryChart from '@/components/analytics/CategoryChart.vue'
 import CalendarHeatmap from '@/components/analytics/CalendarHeatmap.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Button from 'primevue/button'
 
+type RangeKey = '7d' | '30d' | 'month'
+
 const analyticsStore = useAnalyticsStore()
 const { formatTHB, formatNumberTH } = useFormat()
 
-async function loadData() {
+const selectedRange = ref<RangeKey>('7d')
+
+const rangeOptions: { key: RangeKey; label: string }[] = [
+  { key: '7d', label: '7 วัน' },
+  { key: '30d', label: '30 วัน' },
+  { key: 'month', label: 'เดือนนี้' },
+]
+
+function buildRangeParams(key: RangeKey) {
+  const now = new Date()
+  if (key === '7d') return { days: 7 }
+  if (key === '30d') return { days: 30 }
+  return { year: now.getFullYear(), month: now.getMonth() + 1 }
+}
+
+async function loadData(key: RangeKey = selectedRange.value) {
+  selectedRange.value = key
   try {
-    await analyticsStore.fetchAll()
+    await analyticsStore.fetchAll(buildRangeParams(key))
   } catch {
     // Error is stored in analyticsStore.error
   }
@@ -24,27 +42,47 @@ onMounted(() => {
   loadData()
 })
 
+const rangeLabel = computed(() => {
+  if (selectedRange.value === '7d') return '7 วันล่าสุด'
+  if (selectedRange.value === '30d') return '30 วันล่าสุด'
+  return 'เดือนนี้'
+})
+
 const categoryBreakdown = computed(() => {
   const total = analyticsStore.categories.reduce((sum, c) => sum + c.amount, 0)
   return [...analyticsStore.categories]
     .sort((a, b) => b.amount - a.amount)
     .map((c) => {
-      const meta = EXPENSE_CATEGORIES.find((item) => item.value === c.category)
+      const meta = getCategoryMeta(c.category)
       return {
-        category: c.category,
-        label: meta ? meta.label : 'อื่นๆ',
-        color: CATEGORY_COLORS[c.category] || CATEGORY_COLORS['other'],
+        category: meta.key,
+        label: meta.label,
+        color: meta.color,
         amount: c.amount,
         percent: total > 0 ? Math.round((c.amount / total) * 100) : 0
       }
     })
 })
 
-const averagePerDay7d = computed(() => {
+const averagePerDay = computed(() => {
   const amounts = analyticsStore.trend?.amounts || []
   if (amounts.length === 0) return 0
   const total = amounts.reduce((sum, v) => sum + v, 0)
   return Math.round(total / amounts.length)
+})
+
+const momChangeText = computed(() => {
+  const pct = analyticsStore.insights?.mom_change_percent
+  if (pct === null || pct === undefined) return 'ยังไม่มีข้อมูลเดือนก่อน'
+  if (pct > 0) return `เพิ่มขึ้น ${pct}% จากเดือนก่อน`
+  if (pct < 0) return `ลดลง ${Math.abs(pct)}% จากเดือนก่อน`
+  return 'เท่ากับเดือนก่อน'
+})
+
+const momChangeClass = computed(() => {
+  const pct = analyticsStore.insights?.mom_change_percent
+  if (pct === null || pct === undefined || pct === 0) return 'neutral'
+  return pct > 0 ? 'up' : 'down'
 })
 </script>
 
@@ -60,14 +98,29 @@ const averagePerDay7d = computed(() => {
           <p class="page-sub">ภาพรวมพฤติกรรมการใช้จ่ายค่าอาหารและเครื่องดื่ม</p>
         </div>
       </div>
-      <Button
-        label="รีเฟรช"
-        icon="pi pi-refresh"
-        size="small"
-        outlined
-        :loading="analyticsStore.loading"
-        @click="loadData"
-      />
+
+      <div class="header-controls">
+        <div class="range-pills" role="tablist" aria-label="ช่วงเวลาวิเคราะห์">
+          <button
+            v-for="opt in rangeOptions"
+            :key="opt.key"
+            type="button"
+            class="range-pill"
+            :class="{ active: selectedRange === opt.key }"
+            @click="loadData(opt.key)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+        <Button
+          label="รีเฟรช"
+          icon="pi pi-refresh"
+          size="small"
+          outlined
+          :loading="analyticsStore.loading"
+          @click="loadData()"
+        />
+      </div>
     </div>
 
     <!-- Error State -->
@@ -77,7 +130,7 @@ const averagePerDay7d = computed(() => {
         <strong>ไม่สามารถโหลดข้อมูลวิเคราะห์ได้</strong>
         <span>{{ analyticsStore.error }}</span>
       </div>
-      <Button label="ลองใหม่" icon="pi pi-refresh" size="small" outlined @click="loadData" />
+      <Button label="ลองใหม่" icon="pi pi-refresh" size="small" outlined @click="loadData()" />
     </div>
 
     <!-- Loading State -->
@@ -92,7 +145,7 @@ const averagePerDay7d = computed(() => {
           <strong class="kpi-value primary tabular-nums">
             {{ formatTHB(analyticsStore.summary?.spent_today ?? 0) }}
           </strong>
-          <span class="kpi-hint">ยอดรวมเฉพาะวันนี้</span>
+          <span class="kpi-hint">ยอดรวมเฉพาะวันนี้ (เวลาไทย)</span>
         </div>
 
         <div class="kpi-card">
@@ -100,13 +153,13 @@ const averagePerDay7d = computed(() => {
           <strong class="kpi-value tabular-nums">
             {{ formatTHB(analyticsStore.summary?.spent_month ?? 0) }}
           </strong>
-          <span class="kpi-hint">ตั้งแต่ต้นเดือนจนถึงวันนี้</span>
+          <span class="kpi-hint" :class="['mom-pill', momChangeClass]">{{ momChangeText }}</span>
         </div>
 
         <div class="kpi-card">
-          <span class="kpi-label">เฉลี่ย 7 วันล่าสุด</span>
+          <span class="kpi-label">เฉลี่ยต่อวัน ({{ rangeLabel }})</span>
           <strong class="kpi-value accent tabular-nums">
-            {{ formatTHB(averagePerDay7d) }}
+            {{ formatTHB(averagePerDay) }}
           </strong>
           <span class="kpi-hint">ทั้งหมด {{ formatNumberTH(analyticsStore.summary?.total_expenses ?? 0) }} รายการ</span>
         </div>
@@ -117,8 +170,8 @@ const averagePerDay7d = computed(() => {
         <div class="panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">แนวโน้ม 7 วันล่าสุด</h2>
-              <p class="panel-sub">ยอดใช้จ่ายรายวันย้อนหลัง 7 วัน</p>
+              <h2 class="panel-title">แนวโน้ม {{ rangeLabel }}</h2>
+              <p class="panel-sub">ยอดใช้จ่ายรายวันในช่วงเวลาที่เลือก</p>
             </div>
           </div>
           <ExpenseChart
@@ -131,7 +184,7 @@ const averagePerDay7d = computed(() => {
           <div class="panel-header">
             <div>
               <h2 class="panel-title">สัดส่วนตามหมวดหมู่</h2>
-              <p class="panel-sub">จำแนกตามประเภทอาหารในเดือนนี้</p>
+              <p class="panel-sub">จำแนกตามประเภทในช่วง {{ rangeLabel }}</p>
             </div>
           </div>
           <CategoryChart :data="analyticsStore.categories" />
@@ -151,8 +204,59 @@ const averagePerDay7d = computed(() => {
         </div>
       </section>
 
-      <!-- 30-Day Calendar Heatmap -->
-      <section class="panel-card stagger-enter" style="--stagger: 2">
+      <!-- Insights: Top Menus & Top Restaurants -->
+      <section
+        v-if="analyticsStore.insights && (analyticsStore.insights.top_menus.length > 0 || analyticsStore.insights.top_restaurants.length > 0)"
+        class="charts-grid stagger-enter"
+        style="--stagger: 2"
+      >
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">เมนูยอดนิยม ({{ rangeLabel }})</h2>
+              <p class="panel-sub">เรียงตามจำนวนครั้งที่กินบ่อยที่สุด</p>
+            </div>
+          </div>
+          <div v-if="analyticsStore.insights.top_menus.length === 0" class="empty-inline">
+            ยังไม่มีข้อมูลในช่วงเวลานี้
+          </div>
+          <ul v-else class="rank-list">
+            <li v-for="(item, idx) in analyticsStore.insights.top_menus" :key="`${item.restaurant}-${item.name}`" class="rank-row">
+              <span class="rank-badge">{{ idx + 1 }}</span>
+              <div class="rank-info">
+                <span class="rank-title">{{ item.name }}</span>
+                <span class="rank-sub">{{ item.restaurant }} · {{ item.count }} ครั้ง</span>
+              </div>
+              <strong class="rank-amount tabular-nums">{{ formatTHB(item.total) }}</strong>
+            </li>
+          </ul>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">ร้านที่จ่ายสูงสุด ({{ rangeLabel }})</h2>
+              <p class="panel-sub">เรียงตามยอดเงินรวมในช่วงเวลาที่เลือก</p>
+            </div>
+          </div>
+          <div v-if="analyticsStore.insights.top_restaurants.length === 0" class="empty-inline">
+            ยังไม่มีข้อมูลในช่วงเวลานี้
+          </div>
+          <ul v-else class="rank-list">
+            <li v-for="(shop, idx) in analyticsStore.insights.top_restaurants" :key="shop.id" class="rank-row">
+              <span class="rank-badge">{{ idx + 1 }}</span>
+              <div class="rank-info">
+                <span class="rank-title">{{ shop.name }}</span>
+                <span class="rank-sub">{{ shop.count }} รายการ</span>
+              </div>
+              <strong class="rank-amount tabular-nums">{{ formatTHB(shop.total) }}</strong>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Calendar Heatmap -->
+      <section class="panel-card stagger-enter" style="--stagger: 3">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">ปฏิทินรายจ่าย 30 วันล่าสุด</h2>
@@ -187,6 +291,39 @@ const averagePerDay7d = computed(() => {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+}
+
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.range-pills {
+  display: inline-flex;
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--border-radius-full);
+  padding: 0.2rem;
+  gap: 0.15rem;
+}
+
+.range-pill {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--border-radius-full);
+  cursor: pointer;
+}
+
+.range-pill.active {
+  background: var(--primary-color);
+  color: #ffffff;
 }
 
 .header-icon {
@@ -284,6 +421,16 @@ const averagePerDay7d = computed(() => {
   color: var(--text-light);
 }
 
+.mom-pill.up {
+  color: var(--warning-coral);
+  font-weight: 600;
+}
+
+.mom-pill.down {
+  color: #2e7d4f;
+  font-weight: 600;
+}
+
 .charts-grid {
   display: grid;
   grid-template-columns: repeat(1, minmax(0, 1fr));
@@ -378,5 +525,71 @@ const averagePerDay7d = computed(() => {
   color: var(--text-main);
   min-width: 68px;
   text-align: right;
+}
+
+.empty-inline {
+  padding: 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--border-radius-sm);
+  background: var(--surface-ground);
+}
+
+.rank-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 0.75rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rank-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rank-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.rank-amount {
+  font-size: 0.9rem;
+  color: var(--primary-color);
+  white-space: nowrap;
 }
 </style>

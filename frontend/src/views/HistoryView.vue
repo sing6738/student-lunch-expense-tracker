@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useExpensesStore } from '@/stores/expenses'
 import { useFormat } from '@/composables/useFormat'
-import { EXPENSE_CATEGORIES, CATEGORY_COLORS } from '@/utils/constants'
+import { getCategoryMeta } from '@/utils/constants'
 import type { Expense, ExpenseFilters as ExpenseFiltersType } from '@/types/expense'
 import ExpenseFilters from '@/components/expense/ExpenseFilters.vue'
 import ExpenseList from '@/components/expense/ExpenseList.vue'
@@ -62,11 +62,11 @@ function handleReset() {
 }
 
 function getCategoryLabel(cat: string): string {
-  return EXPENSE_CATEGORIES.find(c => c.value === cat)?.label || cat
+  return getCategoryMeta(cat).label
 }
 
 function getCategoryColor(cat: string): string {
-  return CATEGORY_COLORS[cat] || '#64748B'
+  return getCategoryMeta(cat).color
 }
 
 function handleEdit(expense: Expense) {
@@ -105,7 +105,7 @@ function handleDelete(expense: Expense) {
 async function handleExportCsv() {
   exporting.value = true
   try {
-    const blob = await expensesStore.exportCsv()
+    const blob = await expensesStore.exportCsv(filters.value)
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url

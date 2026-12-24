@@ -6,6 +6,7 @@ export const EXPENSE_CATEGORIES = [
   { value: 'snack', label: 'ของว่าง/ขนม', icon: 'pi-star' },
   { value: 'drink', label: 'เครื่องดื่ม', icon: 'pi-inbox' },
   { value: 'fruit', label: 'ผลไม้', icon: 'pi-apple' },
+  { value: 'online', label: 'สั่งของออนไลน์', icon: 'pi-shopping-bag' },
   { value: 'other', label: 'อื่นๆ', icon: 'pi-tag' },
 ]
 
@@ -15,7 +16,48 @@ export const CATEGORY_COLORS: Record<string, string> = {
   snack: '#9A5B25',
   drink: '#1D6FA5',
   fruit: '#2E7D4F',
+  online: '#7C3AED',
   other: '#52605B',
+}
+
+const LEGACY_CATEGORY_MAP: Record<string, ExpenseCategory> = {
+  rice: 'rice',
+  noodle: 'noodle',
+  snack: 'snack',
+  drink: 'drink',
+  fruit: 'fruit',
+  online: 'online',
+  other: 'other',
+  'อาหาร': 'rice',
+  'ข้าว': 'rice',
+  'ข้าว/อาหารจานเดียว': 'rice',
+  'ก๋วยเตี๋ยว': 'noodle',
+  'ก๋วยเตี๋ยว/เส้น': 'noodle',
+  'ของว่าง': 'snack',
+  'ของว่าง/ขนม': 'snack',
+  'ขนม': 'snack',
+  'ของทอด': 'snack',
+  'เครื่องดื่ม': 'drink',
+  'ผลไม้': 'fruit',
+  'สั่งของออนไลน์': 'online',
+  'ออนไลน์': 'online',
+  'อื่นๆ': 'other',
+}
+
+export function normalizeCategory(value?: string | null): ExpenseCategory {
+  if (!value) return 'other'
+  const cleaned = value.trim().toLowerCase()
+  return LEGACY_CATEGORY_MAP[cleaned] || 'other'
+}
+
+export function getCategoryMeta(value?: string | null) {
+  const key = normalizeCategory(value)
+  const meta = EXPENSE_CATEGORIES.find((c) => c.value === key) || EXPENSE_CATEGORIES[EXPENSE_CATEGORIES.length - 1]
+  return {
+    ...meta,
+    key,
+    color: CATEGORY_COLORS[key] || CATEGORY_COLORS.other,
+  }
 }
 
 export function inferCategoryFromName(name: string): ExpenseCategory {

@@ -74,7 +74,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   // Re-hydrates `user` from an existing token (e.g. on app boot / page
-  // reload). Clears auth if the token is invalid or expired.
+  // reload). Clears auth only if the token is rejected by the server;
+  // keeps the token intact when offline so PWA offline mode keeps working.
   async function fetchMe() {
     if (!token.value) return false
     loading.value = true
@@ -86,8 +87,11 @@ export const useAuthStore = defineStore('auth', () => {
       }
       clearAuth()
       return false
-    } catch {
-      clearAuth()
+    } catch (err: any) {
+      const status = err?.response?.status
+      if (status === 401 || status === 403) {
+        clearAuth()
+      }
       return false
     } finally {
       loading.value = false

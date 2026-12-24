@@ -3,7 +3,7 @@ services:
     name: lunch-expense-app
     runtime: python
     buildCommand: pip install -r requirements.txt && cd frontend && npm ci && npm run build
-    startCommand: python migrate_category.py && gunicorn app:app
+    startCommand: flask --app app db upgrade && python migrate_category.py && gunicorn app:app
     envVars:
       - key: SECRET_KEY
         generateValue: true

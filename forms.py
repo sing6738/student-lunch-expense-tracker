@@ -1,8 +1,8 @@
-from datetime import date
-
 from flask_wtf import FlaskForm
 from wtforms import DateField, FloatField, PasswordField, SelectField, StringField, SubmitField
 from wtforms.validators import DataRequired, Email, EqualTo, Length, NumberRange, Optional
+
+from models import bangkok_today
 
 
 def strip_filter(value):
@@ -88,7 +88,7 @@ class ExpenseForm(FlaskForm):
     )
     expense_date = DateField(
         "วันที่",
-        default=date.today,
+        default=bangkok_today,
         validators=[DataRequired(message="กรุณากรอกวันที่")]
     )
     note = StringField(
@@ -205,7 +205,7 @@ class OnlineOrderForm(FlaskForm):
     )
     order_date = DateField(
         "วันที่สั่งซื้อ",
-        default=date.today,
+        default=bangkok_today,
         validators=[DataRequired(message="กรุณากรอกวันที่สั่งซื้อ")]
     )
     tracking_number = StringField(

@@ -58,29 +58,82 @@ export async function syncOfflineData(createFn: (data: any) => Promise<unknown>)
   return { synced, remaining: offlineItems.length - synced }
 }
 
-// Component-facing composable: online/offline toasts + delegates to the
-// plain helpers above. Only use this inside a component's setup().
-export function useOffline() {
-  const isOnline = ref(navigator.onLine)
+// Component-facing composable: online/offline toasts + auto-sync queue on
+// reconnect or foreground resume. Only use inside a component's setup().
+export function useOffline(onSync?: () => Promise<{ synced: number; remaining: number }>) {
+  const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
   const toast = useToast()
+  let syncing = false
 
-  const updateOnlineStatus = () => {
-    isOnline.value = navigator.onLine
-    if (isOnline.value) {
-      toast.add({ severity: 'success', summary: 'ออนไลน์', detail: 'กำลังเชื่อมต่ออินเทอร์เน็ต และซิงค์ข้อมูล', life: 3000 })
-    } else {
-      toast.add({ severity: 'warn', summary: 'ออฟไลน์', detail: 'ข้อมูลจะถูกเก็บไว้ชั่วคราวและบันทึกเมื่อเชื่อมต่ออินเทอร์เน็ตอีกครั้ง', life: 3000 })
+  const trySync = async (announceWhenOnline: boolean) => {
+    if (syncing || !navigator.onLine) return
+    const pending = await getOfflineQueueCount()
+    if (pending === 0) {
+      if (announceWhenOnline) {
+        toast.add({ severity: 'success', summary: 'กลับมาออนไลน์แล้ว', detail: 'เชื่อมต่ออินเทอร์เน็ตเรียบร้อย', life: 2500 })
+      }
+      return
+    }
+    if (!onSync) return
+    syncing = true
+    try {
+      const result = await onSync()
+      if (result.synced > 0 && result.remaining === 0) {
+        toast.add({
+          severity: 'success',
+          summary: 'ซิงค์ข้อมูลสำเร็จ',
+          detail: `ส่งรายการออฟไลน์ ${result.synced} รายการขึ้นระบบแล้ว`,
+          life: 3500,
+        })
+      } else if (result.remaining > 0) {
+        toast.add({
+          severity: 'warn',
+          summary: 'ซิงค์ได้บางส่วน',
+          detail: `ส่งแล้ว ${result.synced} รายการ เหลือรอส่งอีก ${result.remaining} รายการ`,
+          life: 4000,
+        })
+      }
+    } catch {
+      // Keep items queued until next reconnect attempt
+    } finally {
+      syncing = false
+    }
+  }
+
+  const handleOnline = () => {
+    isOnline.value = true
+    void trySync(true)
+  }
+
+  const handleOffline = () => {
+    isOnline.value = false
+    toast.add({
+      severity: 'warn',
+      summary: 'ออฟไลน์',
+      detail: 'ข้อมูลจะถูกเก็บไว้ชั่วคราวและบันทึกเมื่อเชื่อมต่ออินเทอร์เน็ตอีกครั้ง',
+      life: 3000,
+    })
+  }
+
+  const handleVisibility = () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      void trySync(false)
     }
   }
 
   onMounted(() => {
-    window.addEventListener('online', updateOnlineStatus)
-    window.addEventListener('offline', updateOnlineStatus)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    document.addEventListener('visibilitychange', handleVisibility)
+    if (navigator.onLine) {
+      void trySync(false)
+    }
   })
 
   onUnmounted(() => {
-    window.removeEventListener('online', updateOnlineStatus)
-    window.removeEventListener('offline', updateOnlineStatus)
+    window.removeEventListener('online', handleOnline)
+    window.removeEventListener('offline', handleOffline)
+    document.removeEventListener('visibilitychange', handleVisibility)
   })
 
   return {
@@ -88,6 +141,7 @@ export function useOffline() {
     saveExpenseOffline,
     syncOfflineData,
     getOfflineQueue,
-    getOfflineQueueCount
+    getOfflineQueueCount,
+    trySync,
   }
 }

@@ -18,17 +18,19 @@ from flask import (
     send_from_directory,
 )
 from flask_cors import CORS
+from flask_migrate import Migrate
 from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError
 from sqlalchemy import extract, func
 
-from config import Config
+from config import Config, resolve_database_uri, is_production_env
 from forms import BudgetForm, ExpenseForm, LoginForm, RegisterForm, ProfileForm, OnlineOrderForm, MonthlyBudgetForm
-from models import EXPENSE_CATEGORIES, Expense, Menu, Restaurant, User, db, OnlineOrder, MonthlyBudget
+from models import EXPENSE_CATEGORIES, Expense, Menu, Restaurant, User, db, OnlineOrder, MonthlyBudget, bangkok_today
 from sqlalchemy.orm import joinedload, contains_eager
 
 
 csrf = CSRFProtect()
+migrate = Migrate()
 
 # Simple in-memory cache for menu/restaurant data
 # Invalidate by calling _invalidate_menu_cache()
@@ -72,15 +74,12 @@ MENU_SEED = {
 def create_app():
     app = Flask(__name__, static_folder="static")
     app.config.from_object(Config)
+    Config.warn_if_insecure_defaults()
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 31536000
+    app.config["SQLALCHEMY_DATABASE_URI"] = resolve_database_uri()
 
-    db_url = os.environ.get("DATABASE_URL", "sqlite:///app.db")
-    if db_url.startswith("postgres://"):
-        db_url = db_url.replace("postgres://", "postgresql+psycopg://", 1)
-    elif db_url.startswith("postgresql://"):
-        db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
-    app.config["SQLALCHEMY_DATABASE_URI"] = db_url
     db.init_app(app)
+    migrate.init_app(app, db)
     csrf.init_app(app)
     
     # Initialize CORS for /api/* routes
@@ -119,18 +118,33 @@ def create_app():
                 'max-age=31536000; includeSubDomains'
             )
 
-        # ป้องกัน XSS - อนุญาตเฉพาะ resources จาก self และ cdn.jsdelivr.net และ localhost สำหรับ dev
-        response.headers['Content-Security-Policy'] = (
-            "default-src 'self' http://localhost:5173 http://127.0.0.1:5173 ws://localhost:5173 ws://127.0.0.1:5173; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net http://localhost:5173; "
-            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
-            "font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; "
-            "img-src 'self' data:; "
-            "connect-src 'self' https: http: ws: wss:"
-        )
+        # ป้องกัน XSS - แยก CSP ระหว่าง dev และ production
+        if app.debug or not is_production_env():
+            response.headers['Content-Security-Policy'] = (
+                "default-src 'self' http://localhost:5173 http://127.0.0.1:5173 ws://localhost:5173 ws://127.0.0.1:5173; "
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net http://localhost:5173; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+                "font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; "
+                "img-src 'self' data:; "
+                "connect-src 'self' https: http: ws: wss:"
+            )
+        else:
+            response.headers['Content-Security-Policy'] = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+                "font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; "
+                "img-src 'self' data: blob:; "
+                "connect-src 'self' https:; "
+                "base-uri 'self'; "
+                "frame-ancestors 'self'"
+            )
 
         # ป้องกัน Clickjacking
         response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+
+        # ป้องกัน MIME sniffing
+        response.headers['X-Content-Type-Options'] = 'nosniff'
 
         # ควบคุม referrer information
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
@@ -280,7 +294,7 @@ def period_total(user_id, start_date, end_date):
 
 
 def dashboard_chart_data(user_id):
-    today = date.today()
+    today = bangkok_today()
     start = today - timedelta(days=6)
     rows = (
         db.session.query(Expense.expense_date, func.sum(Expense.price))
@@ -300,7 +314,7 @@ def dashboard_chart_data(user_id):
 
 
 def analytics_payload(user_id):
-    today = date.today()
+    today = bangkok_today()
     monthly_rows = (
         db.session.query(
             extract("year", Expense.expense_date).label("year"),
@@ -508,7 +522,7 @@ def register_routes(app):
                     flash(msg, "danger")
             return redirect(url_for("dashboard"))
 
-        today = date.today()
+        today = bangkok_today()
         week_start = today - timedelta(days=today.weekday())
         month_start = today.replace(day=1)
         
@@ -667,7 +681,7 @@ def register_routes(app):
 
                 exp_date_str = item.get("expense_date")
                 try:
-                    exp_date = datetime.strptime(exp_date_str, "%Y-%m-%d").date() if exp_date_str else date.today()
+                    exp_date = datetime.strptime(exp_date_str, "%Y-%m-%d").date() if exp_date_str else bangkok_today()
                 except ValueError:
                     db.session.rollback()
                     return jsonify({"ok": False, "message": "รูปแบบวันที่ไม่ถูกต้อง"}), 400
@@ -812,7 +826,7 @@ def register_routes(app):
                 f"{exp.price:.2f}",
             ])
 
-        filename = f"expenses_{date.today().strftime('%Y-%m-%d')}.csv"
+        filename = f"expenses_{bangkok_today().strftime('%Y-%m-%d')}.csv"
         return Response(
             output.getvalue(),
             mimetype="text/csv; charset=utf-8",
@@ -846,7 +860,7 @@ def register_routes(app):
     def monthly_budget():
         """หน้าตั้งค่างบประมาณรายเดือน"""
         user = current_user()
-        today = date.today()
+        today = bangkok_today()
 
         # รองรับการดู/แก้ไขเดือนอื่น
         year = request.args.get("year", today.year, type=int)
@@ -919,7 +933,7 @@ def register_routes(app):
     def monthly_budget_summary():
         """หน้าสรุปงบประมาณทุกเดือน"""
         user = current_user()
-        today = date.today()
+        today = bangkok_today()
 
         # ดึงงบประมาณทุกเดือนที่มีข้อมูล (12 เดือนล่าสุด)
         budgets = (
@@ -957,7 +971,7 @@ def register_routes(app):
     @login_required
     def api_monthly_budget_check():
         """API ตรวจสอบว่าเดือนนี้ได้ตั้งงบแล้วหรือยัง"""
-        today = date.today()
+        today = bangkok_today()
         mb = MonthlyBudget.query.filter_by(
             user_id=session["user_id"],
             year=today.year,
@@ -994,7 +1008,7 @@ def register_routes(app):
         total_expenses = Expense.query.filter_by(user_id=user.id).count()
         total_spent = db.session.query(func.coalesce(func.sum(Expense.price), 0)).filter(Expense.user_id == user.id).scalar()
 
-        return render_template("profile.html", form=form, total_expenses=total_expenses, total_spent=total_spent, today=date.today())
+        return render_template("profile.html", form=form, total_expenses=total_expenses, total_spent=total_spent, today=bangkok_today())
 
     @app.route("/online-orders")
     @login_required

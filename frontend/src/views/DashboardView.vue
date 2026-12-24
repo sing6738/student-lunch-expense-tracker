@@ -7,7 +7,7 @@ import { useExpensesStore } from '@/stores/expenses'
 import { useAnalyticsStore } from '@/stores/analytics'
 import { useFormat } from '@/composables/useFormat'
 import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
-import { CATEGORY_COLORS } from '@/utils/constants'
+import { getCategoryMeta } from '@/utils/constants'
 import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import Button from 'primevue/button'
 
@@ -160,7 +160,7 @@ const budgetFeedback = computed(() => {
 })
 
 function getCategoryColor(cat?: string): string {
-  return CATEGORY_COLORS[cat || 'other'] || CATEGORY_COLORS.other
+  return getCategoryMeta(cat).color
 }
 
 async function handleQuickSetBudget(amount: number) {
@@ -518,7 +518,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
                 color: getCategoryColor(exp.category),
               }"
             >
-              <CategoryIcon :name="exp.category || 'other'" :size="18" />
+              <CategoryIcon :name="getCategoryMeta(exp.category).key" :size="18" />
             </span>
             <div class="item-details">
               <span class="item-menu-name">{{ exp.menu?.name || 'มื้ออาหาร' }}</span>

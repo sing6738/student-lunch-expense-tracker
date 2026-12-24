@@ -5,6 +5,19 @@ import ConfirmDialog from 'primevue/confirmdialog'
 import AppHeader from '@/components/common/AppHeader.vue'
 import AppFooter from '@/components/common/AppFooter.vue'
 import MobileNavBar from '@/components/common/MobileNavBar.vue'
+import { useOffline, getOfflineQueueCount } from '@/composables/useOffline'
+import { useAuthStore } from '@/stores/auth'
+import { useExpensesStore } from '@/stores/expenses'
+
+const authStore = useAuthStore()
+const expensesStore = useExpensesStore()
+
+useOffline(async () => {
+  if (!authStore.isAuthenticated) {
+    return { synced: 0, remaining: await getOfflineQueueCount() }
+  }
+  return expensesStore.syncQueue()
+})
 </script>
 
 <template>

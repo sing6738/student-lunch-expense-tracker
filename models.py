@@ -1,10 +1,82 @@
-from datetime import datetime, date
+from datetime import datetime, date, timezone
+from zoneinfo import ZoneInfo
 
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
 db = SQLAlchemy()
+
+BANGKOK_TZ = ZoneInfo("Asia/Bangkok")
+
+
+def utc_now() -> datetime:
+    """Return current timezone-aware UTC datetime."""
+    return datetime.now(timezone.utc)
+
+
+def bangkok_today() -> date:
+    """Return current calendar date in Asia/Bangkok timezone."""
+    return datetime.now(BANGKOK_TZ).date()
+
+
+# Canonical category keys used by the SPA API & analytics
+CANONICAL_CATEGORIES = ("rice", "noodle", "snack", "drink", "fruit", "online", "other")
+
+# Legacy Thai category labels mapped to canonical keys (and vice versa)
+LEGACY_TO_CANONICAL_CATEGORY = {
+    "rice": "rice",
+    "noodle": "noodle",
+    "snack": "snack",
+    "drink": "drink",
+    "fruit": "fruit",
+    "online": "online",
+    "other": "other",
+    "อาหาร": "rice",
+    "ข้าว": "rice",
+    "ข้าว/อาหารจานเดียว": "rice",
+    "ก๋วยเตี๋ยว": "noodle",
+    "ก๋วยเตี๋ยว/เส้น": "noodle",
+    "เส้น": "noodle",
+    "ของว่าง": "snack",
+    "ของว่าง/ขนม": "snack",
+    "ขนม": "snack",
+    "ของทอด": "snack",
+    "เครื่องดื่ม": "drink",
+    "ผลไม้": "fruit",
+    "สั่งของออนไลน์": "online",
+    "ออนไลน์": "online",
+    "อื่นๆ": "other",
+    "อื่น ๆ": "other",
+}
+
+CANONICAL_TO_LEGACY_VALUES = {
+    "rice": ["rice", "อาหาร", "ข้าว", "ข้าว/อาหารจานเดียว"],
+    "noodle": ["noodle", "ก๋วยเตี๋ยว", "ก๋วยเตี๋ยว/เส้น", "เส้น"],
+    "snack": ["snack", "ของว่าง", "ของว่าง/ขนม", "ขนม", "ของทอด"],
+    "drink": ["drink", "เครื่องดื่ม"],
+    "fruit": ["fruit", "ผลไม้"],
+    "online": ["online", "สั่งของออนไลน์", "ออนไลน์"],
+    "other": ["other", "อื่นๆ", "อื่น ๆ"],
+}
+
+
+def normalize_category(value: str | None) -> str:
+    """Map legacy Thai or canonical English category strings to canonical keys."""
+    if not value:
+        return "other"
+    cleaned = str(value).strip().lower()
+    if cleaned in LEGACY_TO_CANONICAL_CATEGORY:
+        return LEGACY_TO_CANONICAL_CATEGORY[cleaned]
+    return "other"
+
+
+def category_filter_values(value: str) -> list[str]:
+    """Return all DB category values that correspond to the given category."""
+    canonical = normalize_category(value)
+    if canonical in CANONICAL_TO_LEGACY_VALUES:
+        return CANONICAL_TO_LEGACY_VALUES[canonical]
+    return [value.strip()]
 
 
 class User(db.Model):
@@ -15,7 +87,7 @@ class User(db.Model):
     daily_budget = db.Column(db.Float, nullable=True)
     wishlist_name = db.Column(db.String(100), nullable=True)
     wishlist_price = db.Column(db.Float, nullable=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     expenses = db.relationship("Expense", back_populates="user", cascade="all, delete-orphan")
 
@@ -33,9 +105,23 @@ class TelegramLink(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, unique=True)
     chat_id = db.Column(db.BigInteger, nullable=False, unique=True, index=True)
-    linked_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    linked_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     user = db.relationship("User", backref=db.backref("telegram_link", uselist=False, cascade="all, delete-orphan"))
+
+
+class TelegramLinkCode(db.Model):
+    """One-time expiring code used to link a Telegram chat without sharing passwords."""
+    __tablename__ = "telegram_link_codes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    code = db.Column(db.String(16), nullable=False, unique=True, index=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    used_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+
+    user = db.relationship("User", backref=db.backref("telegram_link_codes", cascade="all, delete-orphan"))
 
 
 class Restaurant(db.Model):
@@ -67,10 +153,10 @@ class Expense(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
     menu_id = db.Column(db.Integer, db.ForeignKey("menu.id"), nullable=False)
     price = db.Column(db.Float, nullable=False)
-    category = db.Column(db.String(20), nullable=False, default="อาหาร")
+    category = db.Column(db.String(20), nullable=False, default="rice")
     note = db.Column(db.String(200), nullable=True)
-    expense_date = db.Column(db.Date, default=date.today, nullable=False, index=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    expense_date = db.Column(db.Date, default=bangkok_today, nullable=False, index=True)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     user = db.relationship("User", back_populates="expenses")
     menu = db.relationship("Menu", back_populates="expenses")
@@ -84,12 +170,12 @@ class OnlineOrder(db.Model):
     item_name = db.Column(db.String(100), nullable=False)
     price = db.Column(db.Float, nullable=False)
     shipping_cost = db.Column(db.Float, nullable=False, default=0.0)
-    status = db.Column(db.String(30), nullable=False, default="สั่งซื้อแล้ว")
-    order_date = db.Column(db.Date, default=date.today, nullable=False)
+    status = db.Column(db.String(30), nullable=False, default="ordered")
+    order_date = db.Column(db.Date, default=bangkok_today, nullable=False)
     tracking_number = db.Column(db.String(100), nullable=True)
     note = db.Column(db.String(200), nullable=True)
     expense_id = db.Column(db.Integer, db.ForeignKey("expense.id", ondelete="SET NULL"), nullable=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     user = db.relationship("User", backref=db.backref("online_orders", cascade="all, delete-orphan"))
     expense = db.relationship("Expense", backref=db.backref("online_order", uselist=False))
@@ -121,8 +207,8 @@ class MonthlyBudget(db.Model):
     fixed_other = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าใช้จ่ายคงที่อื่นๆ")
     fixed_other_note = db.Column(db.String(200), nullable=True, comment="หมายเหตุค่าใช้จ่ายอื่นๆ")
 
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = db.Column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
     user = db.relationship("User", backref=db.backref("monthly_budgets", cascade="all, delete-orphan"))
 
@@ -146,3 +232,4 @@ class MonthlyBudget(db.Model):
     def remaining_for_variable(self):
         """เงินที่เหลือหลังหักค่าใช้จ่ายคงที่ (ใช้ซื้ออาหาร ฯลฯ)"""
         return max(self.monthly_income - self.total_fixed, 0)
+

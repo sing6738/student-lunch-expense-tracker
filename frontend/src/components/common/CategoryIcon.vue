@@ -5,6 +5,7 @@ export type CategoryIconName =
   | 'snack'
   | 'drink'
   | 'fruit'
+  | 'online'
   | 'other'
   | 'shuffle'
   | 'store'
@@ -72,6 +73,12 @@ withDefaults(defineProps<Props>(), {
       <path d="M12 7c-3.5 0-6 2.5-6 6.2C6 17.5 8.8 20 12 20s6-2.5 6-6.8C18 9.5 15.5 7 12 7Z" />
       <path d="M12 7V4" />
       <path d="M12 5c1.5-1.5 3.5-1.5 4.5-.5-1 1.5-2.5 2-4.5 1.5" />
+    </template>
+
+    <!-- Online Shopping Bag -->
+    <template v-else-if="name === 'online'">
+      <path d="M6 7h12l1 13H5L6 7Z" />
+      <path d="M9 7a3 3 0 0 1 6 0" />
     </template>
 
     <!-- Shuffle arrows (replaces dice & sparkles) -->

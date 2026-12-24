@@ -1,13 +1,20 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { analyticsApi } from '@/api/analytics'
-import type { AnalyticsSummary, AnalyticsTrend, AnalyticsCategory, AnalyticsCalendar } from '@/types/analytics'
+import { analyticsApi, type AnalyticsRangeParams } from '@/api/analytics'
+import type {
+  AnalyticsSummary,
+  AnalyticsTrend,
+  AnalyticsCategory,
+  AnalyticsCalendar,
+  AnalyticsInsights,
+} from '@/types/analytics'
 
 export const useAnalyticsStore = defineStore('analytics', () => {
   const summary = ref<AnalyticsSummary | null>(null)
   const trend = ref<AnalyticsTrend | null>(null)
   const categories = ref<AnalyticsCategory[]>([])
   const calendar = ref<AnalyticsCalendar[]>([])
+  const insights = ref<AnalyticsInsights | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -17,32 +24,41 @@ export const useAnalyticsStore = defineStore('analytics', () => {
     return summary.value
   }
 
-  async function fetchTrend() {
-    const res = await analyticsApi.getTrend()
+  async function fetchTrend(params?: AnalyticsRangeParams) {
+    const res = await analyticsApi.getTrend(params)
     trend.value = res.data.data ?? null
     return trend.value
   }
 
-  async function fetchCategories() {
-    const res = await analyticsApi.getCategories()
+  async function fetchCategories(params?: AnalyticsRangeParams) {
+    const res = await analyticsApi.getCategories(params)
     categories.value = res.data.data ?? []
     return categories.value
   }
 
-  async function fetchCalendar() {
-    const res = await analyticsApi.getCalendar()
+  async function fetchCalendar(params?: AnalyticsRangeParams) {
+    const res = await analyticsApi.getCalendar(params)
     calendar.value = res.data.data ?? []
     return calendar.value
   }
 
-  // Loads everything the Analytics/Dashboard views need in one go.
-  // Runs in parallel and reports one shared loading/error state; if you
-  // need to load just one chart's data, call that fetch*() directly instead.
-  async function fetchAll() {
+  async function fetchInsights(params?: AnalyticsRangeParams) {
+    const res = await analyticsApi.getInsights(params)
+    insights.value = res.data.data ?? null
+    return insights.value
+  }
+
+  async function fetchAll(params?: AnalyticsRangeParams) {
     loading.value = true
     error.value = null
     try {
-      await Promise.all([fetchSummary(), fetchTrend(), fetchCategories(), fetchCalendar()])
+      await Promise.all([
+        fetchSummary(),
+        fetchTrend(params),
+        fetchCategories(params),
+        fetchCalendar({ days: 30 }),
+        fetchInsights(params),
+      ])
     } catch (err: any) {
       error.value = err.response?.data?.error?.message || 'โหลดข้อมูลวิเคราะห์ไม่สำเร็จ'
       throw err
@@ -56,12 +72,14 @@ export const useAnalyticsStore = defineStore('analytics', () => {
     trend,
     categories,
     calendar,
+    insights,
     loading,
     error,
     fetchSummary,
     fetchTrend,
     fetchCategories,
     fetchCalendar,
-    fetchAll
+    fetchInsights,
+    fetchAll,
   }
 })

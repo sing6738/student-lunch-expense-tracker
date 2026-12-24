@@ -1,4 +1,4 @@
-export type ExpenseCategory = 'rice' | 'noodle' | 'snack' | 'drink' | 'fruit' | 'other';
+export type ExpenseCategory = 'rice' | 'noodle' | 'snack' | 'drink' | 'fruit' | 'online' | 'other';
 
 export interface Expense {
   id: number;

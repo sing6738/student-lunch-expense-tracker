@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { formatTHB } from '@/utils/currency'
 import { formatDateShortTH } from '@/utils/date'
-import { EXPENSE_CATEGORIES, CATEGORY_COLORS } from '@/utils/constants'
+import { getCategoryMeta } from '@/utils/constants'
 import type { Expense } from '@/types/expense'
 import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import Button from 'primevue/button'
@@ -23,13 +23,9 @@ const emit = defineEmits<{
   delete: [expense: Expense]
 }>()
 
-const categoryInfo = computed(() =>
-  EXPENSE_CATEGORIES.find(c => c.value === props.expense.category)
-)
+const categoryInfo = computed(() => getCategoryMeta(props.expense.category))
 
-const categoryColor = computed(() =>
-  categoryInfo.value ? CATEGORY_COLORS[props.expense.category] : CATEGORY_COLORS.other
-)
+const categoryColor = computed(() => categoryInfo.value.color)
 
 function handleEdit() {
   if (props.onEdit) props.onEdit(props.expense)
@@ -50,7 +46,7 @@ function handleDelete() {
         :style="{ backgroundColor: categoryColor + '14', color: categoryColor }"
         aria-hidden="true"
       >
-        <CategoryIcon :name="expense.category || 'other'" :size="19" />
+        <CategoryIcon :name="categoryInfo.key" :size="19" />
       </div>
 
       <div class="expense-meta">

@@ -68,8 +68,9 @@ export const useExpensesStore = defineStore('expenses', () => {
     expenses.value = expenses.value.filter(e => e.id !== id)
   }
 
-  async function exportCsv() {
-    const res = await expensesApi.exportCsv()
+  async function exportCsv(filters: ExpenseFilters = {}) {
+    const { page: _page, per_page: _perPage, ...exportParams } = filters
+    const res = await expensesApi.exportCsv(exportParams)
     return res.data as Blob
   }
 
