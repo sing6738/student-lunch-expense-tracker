@@ -86,7 +86,7 @@
 
 {% else %}
 <section class="panel animate-in stagger-2 text-center py-5">
-  <div style="font-size:4rem;margin-bottom:16px;opacity:0.5;">📅</div>
+  <div style="font-size:4rem;margin-bottom:16px;opacity:0.5;" aria-hidden="true"><i class="bi bi-calendar3" aria-hidden="true"></i></div>
   <h3 style="color:var(--text-secondary);">ยังไม่มีข้อมูลงบประมาณ</h3>
   <p class="text-muted">เริ่มตั้งงบประมาณเดือนแรกของคุณได้เลย!</p>
   <a href="{{ url_for('monthly_budget') }}" class="btn btn-primary mt-2">

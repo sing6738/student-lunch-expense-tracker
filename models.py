@@ -1,4 +1,5 @@
 from datetime import datetime, date, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
 from flask_sqlalchemy import SQLAlchemy
@@ -8,6 +9,47 @@ from werkzeug.security import check_password_hash, generate_password_hash
 db = SQLAlchemy()
 
 BANGKOK_TZ = ZoneInfo("Asia/Bangkok")
+MONEY_QUANT = Decimal("0.01")
+ZERO_MONEY = Decimal("0.00")
+MAX_MONEY_VALUE = Decimal("9999999999.99")
+
+
+def to_decimal(value, default: Decimal = ZERO_MONEY) -> Decimal:
+    """Convert numeric/string/None values safely into a 2-decimal-place Decimal.
+
+    Converts via str(value) rather than Decimal(float) so binary float artifacts
+    never enter monetary arithmetic (e.g., to_decimal(0.1) + to_decimal(0.2) == Decimal('0.30')).
+    """
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a valid monetary amount")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("non-finite monetary amount")
+        try:
+            result = value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        except InvalidOperation as exc:
+            raise ValueError(f"monetary amount out of range: {value!r}") from exc
+        return ZERO_MONEY if result == ZERO_MONEY else result
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f"invalid monetary amount: {value!r}") from exc
+    if not parsed.is_finite():
+        raise ValueError("non-finite monetary amount")
+    try:
+        result = parsed.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError(f"monetary amount out of range: {value!r}") from exc
+    return ZERO_MONEY if result == ZERO_MONEY else result
+
+
+def to_money_float(value) -> float | None:
+    """Serialize a monetary value to float (or None) without binary drift."""
+    if value is None:
+        return None
+    return float(to_decimal(value))
 
 
 def utc_now() -> datetime:
@@ -84,9 +126,9 @@ class User(db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False, index=True)
     email = db.Column(db.String(120), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
-    daily_budget = db.Column(db.Float, nullable=True)
+    daily_budget = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=True)
     wishlist_name = db.Column(db.String(100), nullable=True)
-    wishlist_price = db.Column(db.Float, nullable=True)
+    wishlist_price = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
     expenses = db.relationship("Expense", back_populates="user", cascade="all, delete-orphan")
@@ -135,7 +177,7 @@ class Menu(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     restaurant_id = db.Column(db.Integer, db.ForeignKey("restaurant.id"), nullable=False)
     menu_name = db.Column(db.String(100), nullable=False)
-    price = db.Column(db.Float, nullable=False)
+    price = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False)
 
     restaurant = db.relationship("Restaurant", back_populates="menus")
     expenses = db.relationship("Expense", back_populates="menu")
@@ -153,7 +195,7 @@ class Expense(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
     menu_id = db.Column(db.Integer, db.ForeignKey("menu.id"), nullable=False)
-    price = db.Column(db.Float, nullable=False)
+    price = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False)
     category = db.Column(db.String(20), nullable=False, default="rice")
     note = db.Column(db.String(200), nullable=True)
     expense_date = db.Column(db.Date, default=bangkok_today, nullable=False, index=True)
@@ -169,8 +211,8 @@ class OnlineOrder(db.Model):
     platform = db.Column(db.String(50), nullable=False)
     store_name = db.Column(db.String(100), nullable=False)
     item_name = db.Column(db.String(100), nullable=False)
-    price = db.Column(db.Float, nullable=False)
-    shipping_cost = db.Column(db.Float, nullable=False, default=0.0)
+    price = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False)
+    shipping_cost = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY)
     status = db.Column(db.String(30), nullable=False, default="ordered")
     order_date = db.Column(db.Date, default=bangkok_today, nullable=False)
     tracking_number = db.Column(db.String(100), nullable=True)
@@ -197,15 +239,15 @@ class MonthlyBudget(db.Model):
     month = db.Column(db.Integer, nullable=False)  # 1–12
 
     # งบรายเดือนที่ได้รับ (รายรับ)
-    monthly_income = db.Column(db.Float, nullable=False, default=0.0)
+    monthly_income = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY)
 
     # ค่าใช้จ่ายคงที่รายเดือน
-    fixed_internet = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าอินเทอร์เน็ต")
-    fixed_phone = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าโทรศัพท์")
-    fixed_water = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าน้ำ")
-    fixed_electric = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าไฟ")
-    fixed_rent = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าเช่า")
-    fixed_other = db.Column(db.Float, nullable=False, default=0.0, comment="ค่าใช้จ่ายคงที่อื่นๆ")
+    fixed_internet = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY, comment="ค่าอินเทอร์เน็ต")
+    fixed_phone = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY, comment="ค่าโทรศัพท์")
+    fixed_water = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY, comment="ค่าน้ำ")
+    fixed_electric = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY, comment="ค่าไฟ")
+    fixed_rent = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY, comment="ค่าเช่า")
+    fixed_other = db.Column(db.Numeric(12, 2, asdecimal=True), nullable=False, default=ZERO_MONEY, comment="ค่าใช้จ่ายคงที่อื่นๆ")
     fixed_other_note = db.Column(db.String(200), nullable=True, comment="หมายเหตุค่าใช้จ่ายอื่นๆ")
 
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
@@ -218,19 +260,19 @@ class MonthlyBudget(db.Model):
     )
 
     @property
-    def total_fixed(self):
+    def total_fixed(self) -> Decimal:
         """รวมค่าใช้จ่ายคงที่ทั้งหมด"""
         return (
-            self.fixed_internet
-            + self.fixed_phone
-            + self.fixed_water
-            + self.fixed_electric
-            + self.fixed_rent
-            + self.fixed_other
+            to_decimal(self.fixed_internet)
+            + to_decimal(self.fixed_phone)
+            + to_decimal(self.fixed_water)
+            + to_decimal(self.fixed_electric)
+            + to_decimal(self.fixed_rent)
+            + to_decimal(self.fixed_other)
         )
 
     @property
-    def remaining_for_variable(self):
+    def remaining_for_variable(self) -> Decimal:
         """เงินที่เหลือหลังหักค่าใช้จ่ายคงที่ (ใช้ซื้ออาหาร ฯลฯ)"""
-        return max(self.monthly_income - self.total_fixed, 0)
+        return max(to_decimal(self.monthly_income) - self.total_fixed, ZERO_MONEY)
 

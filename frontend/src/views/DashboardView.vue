@@ -184,6 +184,7 @@ const isOverBudget = computed(() => {
 })
 
 const heroAmountTarget = computed(() => {
+  if (dailyBudget.value <= 0) return spentToday.value
   return isOverBudget.value ? spentToday.value - dailyBudget.value : remainingToday.value
 })
 
@@ -464,21 +465,32 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
             <span class="card-label">งบประมาณวันนี้</span>
             <span class="badge" :class="statusBadgeClass">{{ statusLabel }}</span>
           </div>
-          <router-link to="/budget" class="edit-budget-btn" aria-label="แก้ไขงบรายวัน">
-            <span class="budget-target-pill tabular-nums">เป้าหมาย {{ formatTHB(dailyBudget) }}</span>
+          <router-link
+            to="/budget"
+            class="edit-budget-btn"
+            :aria-label="dailyBudget > 0 ? 'แก้ไขงบรายวัน' : 'ตั้งเป้าหมายงบรายวัน'"
+          >
+            <span class="budget-target-pill tabular-nums">
+              {{ dailyBudget > 0 ? `เป้าหมาย ${formatTHB(dailyBudget)}` : 'ตั้งเป้าหมาย' }}
+            </span>
             <i class="pi pi-pencil" aria-hidden="true"></i>
           </router-link>
         </div>
 
         <div class="budget-figures">
           <div class="remaining-group">
-            <span class="figure-label">{{ isOverBudget ? 'เกินงบรายวัน' : 'ยอดคงเหลือวันนี้' }}</span>
-            <div class="figure-amount tabular-nums" :class="isOverBudget ? 'text-coral' : 'text-primary'">
-              {{ formatTHB(animatedHeroAmount) }}
+            <span class="figure-label">
+              {{ dailyBudget <= 0 ? 'ใช้จ่ายวันนี้' : isOverBudget ? 'เกินงบรายวัน' : 'ยอดคงเหลือวันนี้' }}
+            </span>
+            <div
+              class="figure-amount tabular-nums"
+              :class="dailyBudget > 0 && isOverBudget ? 'text-coral' : 'text-primary'"
+            >
+              {{ dailyBudget <= 0 ? formatTHB(animatedSpentToday) : formatTHB(animatedHeroAmount) }}
             </div>
           </div>
 
-          <div class="spent-badge">
+          <div v-if="dailyBudget > 0" class="spent-badge">
             <span class="spent-label">ใช้ไปแล้ว</span>
             <span class="spent-value tabular-nums">{{ formatTHB(animatedSpentToday) }}</span>
           </div>
@@ -1790,5 +1802,12 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 .skeleton-list-card {
   height: 220px;
   border-radius: var(--border-radius-lg);
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .edit-budget-btn,
+  .pill-link {
+    min-height: 44px;
+  }
 }
 </style>

@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { useField } from 'vee-validate'
+import { computed, onMounted } from 'vue'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import Select from 'primevue/select'
 
 interface Props {
   modelValue: number | null
   disabled?: boolean
+  errorMessage?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
   disabled: false,
+  errorMessage: undefined,
 })
 
 const emit = defineEmits<{
@@ -19,29 +20,27 @@ const emit = defineEmits<{
 }>()
 
 const restaurantsStore = useRestaurantsStore()
-const { value: field, errorMessage } = useField<number | null>('restaurant_id')
+
+const selectedRestaurantId = computed<number | null>({
+  get: () => props.modelValue,
+  set: (value) => {
+    const normalized = value ?? null
+    emit('update:modelValue', normalized)
+    emit('change', normalized)
+  },
+})
 
 onMounted(() => {
   if (restaurantsStore.restaurants.length === 0) {
     restaurantsStore.fetchRestaurants().catch(() => {})
   }
 })
-
-function handleSelect(restaurantId: number | null): void {
-  emit('update:modelValue', restaurantId)
-  emit('change', restaurantId)
-}
-
-function clearSelection(): void {
-  emit('update:modelValue', null)
-  emit('change', null)
-}
 </script>
 
 <template>
   <div class="restaurant-selector">
     <Select
-      v-model="field"
+      v-model="selectedRestaurantId"
       :options="restaurantsStore.activeRestaurants"
       optionLabel="name"
       optionValue="id"
@@ -53,10 +52,8 @@ function clearSelection(): void {
       :showClear="!props.disabled"
       aria-label="เลือกร้านอาหาร"
       class="selector-control"
-      @change="handleSelect($event.value)"
-      @clear="clearSelection"
     />
-    <small v-if="errorMessage" class="form-error">{{ errorMessage }}</small>
+    <small v-if="props.errorMessage" class="form-error">{{ props.errorMessage }}</small>
   </div>
 </template>
 

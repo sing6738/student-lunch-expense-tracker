@@ -364,6 +364,12 @@ function handleReset(): void {
   transform: scale(0.96);
 }
 
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .swap-dates-btn {
+    min-height: 44px;
+  }
+}
+
 .shake-error {
   animation: filterGentleShake 360ms var(--ease-out-quart);
 }

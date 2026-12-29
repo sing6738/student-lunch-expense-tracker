@@ -73,7 +73,7 @@ class ExpenseForm(FlaskForm):
         "ราคา",
         validators=[
             DataRequired(message="กรุณากรอกราคา"),
-            NumberRange(min=0, message="ราคาต้องไม่ต่ำกว่า 0 บาท")
+            NumberRange(min=0, max=9999999999.99, message="ราคาต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ]
     )
     category = SelectField(
@@ -107,7 +107,7 @@ class BudgetForm(FlaskForm):
         "งบรายวัน",
         validators=[
             Optional(),
-            NumberRange(min=0, message="งบต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="งบต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ]
     )
     submit = SubmitField("บันทึกงบประมาณ")
@@ -181,7 +181,7 @@ class OnlineOrderForm(FlaskForm):
         "ราคาสินค้า (บาท)",
         validators=[
             DataRequired(message="กรุณากรอกราคาสินค้า"),
-            NumberRange(min=0, message="ราคาต้องไม่ต่ำกว่า 0 บาท")
+            NumberRange(min=0, max=9999999999.99, message="ราคาต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ]
     )
     shipping_cost = FloatField(
@@ -189,7 +189,7 @@ class OnlineOrderForm(FlaskForm):
         default=0.0,
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าจัดส่งต้องไม่ต่ำกว่า 0 บาท")
+            NumberRange(min=0, max=9999999999.99, message="ค่าจัดส่งต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ]
     )
     status = SelectField(
@@ -233,7 +233,7 @@ class MonthlyBudgetForm(FlaskForm):
         "รายรับ / งบรายเดือนทั้งหมด (บาท)",
         validators=[
             DataRequired(message="กรุณากรอกรายรับ"),
-            NumberRange(min=0, message="รายรับต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="รายรับต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )
@@ -241,7 +241,7 @@ class MonthlyBudgetForm(FlaskForm):
         "ค่าอินเทอร์เน็ต",
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าบริการต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="ค่าบริการต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )
@@ -249,7 +249,7 @@ class MonthlyBudgetForm(FlaskForm):
         "ค่าโทรศัพท์",
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าบริการต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="ค่าบริการต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )
@@ -257,7 +257,7 @@ class MonthlyBudgetForm(FlaskForm):
         "ค่าน้ำ",
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าบริการต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="ค่าบริการต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )
@@ -265,7 +265,7 @@ class MonthlyBudgetForm(FlaskForm):
         "ค่าไฟ",
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าบริการต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="ค่าบริการต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )
@@ -273,7 +273,7 @@ class MonthlyBudgetForm(FlaskForm):
         "ค่าเช่า / ค่าหอพัก",
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าเช่าต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="ค่าเช่าต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )
@@ -281,7 +281,7 @@ class MonthlyBudgetForm(FlaskForm):
         "ค่าใช้จ่ายคงที่อื่นๆ",
         validators=[
             Optional(),
-            NumberRange(min=0, message="ค่าใช้จ่ายต้องไม่ติดลบ")
+            NumberRange(min=0, max=9999999999.99, message="ค่าใช้จ่ายต้องอยู่ระหว่าง 0 ถึง 9,999,999,999.99 บาท")
         ],
         default=0.0,
     )

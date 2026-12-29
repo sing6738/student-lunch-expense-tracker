@@ -584,6 +584,9 @@ function goToPage(nextPage: number) {
 }
 
 .clear-all-chips-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 36px;
   padding: 0.3rem 0.65rem;
   border: 1px solid transparent;
@@ -607,6 +610,13 @@ function goToPage(nextPage: number) {
 
 .clear-all-chips-btn:active {
   transform: scale(0.96);
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .filter-chip,
+  .clear-all-chips-btn {
+    min-height: 44px;
+  }
 }
 
 .summary-strip {

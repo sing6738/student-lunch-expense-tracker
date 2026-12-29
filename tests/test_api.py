@@ -760,6 +760,245 @@ class ApiTestCase(unittest.TestCase):
         self.assertFalse(body["success"])
         self.assertEqual(body["error"]["code"], "NOT_FOUND")
 
+    def test_numeric_money_columns_precision_and_no_float_drift(self):
+        from decimal import Decimal
+        import sqlalchemy as sa
+        from models import Expense, MonthlyBudget, OnlineOrder, bangkok_today
+
+        # 1. Inspect all 13 money columns across all 5 models
+        expected_columns = [
+            (User, "daily_budget"),
+            (User, "wishlist_price"),
+            (Menu, "price"),
+            (Expense, "price"),
+            (OnlineOrder, "price"),
+            (OnlineOrder, "shipping_cost"),
+            (MonthlyBudget, "monthly_income"),
+            (MonthlyBudget, "fixed_internet"),
+            (MonthlyBudget, "fixed_phone"),
+            (MonthlyBudget, "fixed_water"),
+            (MonthlyBudget, "fixed_electric"),
+            (MonthlyBudget, "fixed_rent"),
+            (MonthlyBudget, "fixed_other"),
+        ]
+        self.assertEqual(len(expected_columns), 13)
+        for model_cls, col_name in expected_columns:
+            col = model_cls.__table__.columns[col_name]
+            self.assertIsInstance(
+                col.type,
+                sa.Numeric,
+                f"{model_cls.__name__}.{col_name} must use Numeric, got {col.type!r}",
+            )
+            self.assertEqual(col.type.precision, 12, f"{model_cls.__name__}.{col_name} precision")
+            self.assertEqual(col.type.scale, 2, f"{model_cls.__name__}.{col_name} scale")
+            self.assertTrue(col.type.asdecimal, f"{model_cls.__name__}.{col_name} asdecimal")
+
+        today = bangkok_today()
+        today_str = today.isoformat()
+
+        # 2. Set daily budget to 1.00 and insert 0.10 + 0.20 expenses (classic IEEE-754 float drift case)
+        self.assertEqual(
+            self.client.put("/api/budget", headers=self.headers, json={"daily_budget": 1.00}).status_code,
+            200,
+        )
+        for amt in (0.10, 0.20):
+            res = self.client.post(
+                "/api/expenses",
+                headers=self.headers,
+                json={"menu_id": self.rice_menu_id, "amount": amt, "category": "rice", "date": today_str},
+            )
+            self.assertEqual(res.status_code, 201)
+
+        # Verify exact 0.3 (no 0.30000000000000004) in /api/budget and /api/analytics/summary
+        budget_data = self.client.get("/api/budget", headers=self.headers).get_json()["data"]
+        self.assertEqual(budget_data["spent_today"], 0.3)
+        self.assertEqual(repr(budget_data["spent_today"]), "0.3")
+        self.assertEqual(budget_data["remaining_today"], 0.7)
+        self.assertEqual(repr(budget_data["remaining_today"]), "0.7")
+
+        summary_data = self.client.get("/api/analytics/summary", headers=self.headers).get_json()["data"]
+        self.assertEqual(summary_data["spent_today"], 0.3)
+        self.assertEqual(repr(summary_data["spent_today"]), "0.3")
+        self.assertEqual(summary_data["spent_month"], 0.3)
+        self.assertEqual(repr(summary_data["spent_month"]), "0.3")
+
+        # 3. Create MonthlyBudget with .10 / .20 fixed expenses and verify exact Decimal math
+        mb_res = self.client.put(
+            "/api/monthly-budget",
+            headers=self.headers,
+            json={
+                "year": today.year,
+                "month": today.month,
+                "monthly_income": 1.00,
+                "fixed_internet": 0.10,
+                "fixed_phone": 0.20,
+            },
+        )
+        self.assertEqual(mb_res.status_code, 200)
+
+        mb_summary = self.client.get(
+            f"/api/monthly-budget/summary?year={today.year}&month={today.month}",
+            headers=self.headers,
+        ).get_json()["data"]
+        self.assertEqual(mb_summary["total_fixed"], 0.3)
+        self.assertEqual(repr(mb_summary["total_fixed"]), "0.3")
+        self.assertEqual(mb_summary["remaining_for_variable"], 0.7)
+        self.assertEqual(mb_summary["net_after_fixed"], 0.7)
+        self.assertEqual(mb_summary["total_spent_variable"], 0.3)
+        self.assertEqual(mb_summary["remaining_balance"], 0.4)
+        self.assertEqual(repr(mb_summary["remaining_balance"]), "0.4")
+
+        # 4. Create OnlineOrder (price=0.10, shipping_cost=0.20) -> linked expense = 0.3 exact
+        order_res = self.client.post(
+            "/api/orders",
+            headers=self.headers,
+            json={
+                "platform": "Shopee",
+                "store_name": "DecimalShop",
+                "item_name": "Precision Pen",
+                "price": 0.10,
+                "shipping_cost": 0.20,
+                "date": today_str,
+            },
+        )
+        self.assertEqual(order_res.status_code, 201)
+        linked_eid = order_res.get_json()["data"]["expense_id"]
+        self.assertIsNotNone(linked_eid)
+
+        orders_list = self.client.get("/api/orders", headers=self.headers).get_json()["data"]
+        self.assertEqual(len(orders_list), 1)
+        self.assertEqual(orders_list[0]["price"], 0.1)
+        self.assertEqual(orders_list[0]["shipping_cost"], 0.2)
+
+        linked_exp = self.client.get(f"/api/expenses/{linked_eid}", headers=self.headers).get_json()["data"]
+        self.assertEqual(linked_exp["amount"], 0.3)
+        self.assertEqual(repr(linked_exp["amount"]), "0.3")
+
+        # Combined totals across 0.10 + 0.20 + 0.30 = 0.60 with zero float drift
+        budget_after = self.client.get("/api/budget", headers=self.headers).get_json()["data"]
+        self.assertEqual(budget_after["spent_today"], 0.6)
+        self.assertEqual(budget_after["remaining_today"], 0.4)
+
+        summary_after = self.client.get("/api/analytics/summary", headers=self.headers).get_json()["data"]
+        self.assertEqual(summary_after["spent_today"], 0.6)
+        self.assertEqual(summary_after["spent_month"], 0.6)
+
+        mb_after = self.client.get(
+            f"/api/monthly-budget/summary?year={today.year}&month={today.month}",
+            headers=self.headers,
+        ).get_json()["data"]
+        self.assertEqual(mb_after["total_spent_variable"], 0.6)
+        self.assertEqual(mb_after["remaining_balance"], 0.1)
+        self.assertEqual(repr(mb_after["remaining_balance"]), "0.1")
+
+        # Confirm ORM loads true Decimal instances
+        with self.app.app_context():
+            exp_obj = db.session.get(Expense, linked_eid)
+            self.assertIsInstance(exp_obj.price, Decimal)
+            self.assertEqual(exp_obj.price, Decimal("0.30"))
+
+        # 5. Out-of-range and extreme values (>= 10**10, 1e30, "1e30", "9"*30) must return HTTP 400 (never 500)
+        order_id = orders_list[0]["id"]
+        for overflow in (10**10, 1e30, "1e30", "9" * 30):
+            self.assertEqual(
+                self.client.post(
+                    "/api/expenses",
+                    headers=self.headers,
+                    json={"menu_id": self.rice_menu_id, "amount": overflow, "category": "rice", "date": today_str},
+                ).status_code,
+                400,
+                f"POST /api/expenses should reject {overflow!r} with 400",
+            )
+            self.assertEqual(
+                self.client.put("/api/budget", headers=self.headers, json={"daily_budget": overflow}).status_code,
+                400,
+                f"PUT /api/budget should reject {overflow!r} with 400",
+            )
+            self.assertEqual(
+                self.client.post(
+                    "/api/orders",
+                    headers=self.headers,
+                    json={
+                        "platform": "Shopee",
+                        "store_name": "BigShop",
+                        "item_name": "TooExpensive",
+                        "price": overflow,
+                        "shipping_cost": 0,
+                        "date": today_str,
+                    },
+                ).status_code,
+                400,
+                f"POST /api/orders should reject {overflow!r} with 400",
+            )
+            self.assertEqual(
+                self.client.put(
+                    "/api/monthly-budget",
+                    headers=self.headers,
+                    json={"year": today.year, "month": today.month, "monthly_income": overflow},
+                ).status_code,
+                400,
+                f"PUT /api/monthly-budget should reject {overflow!r} with 400",
+            )
+
+        # 6. Combined OnlineOrder price + shipping_cost > MAX_MONEY_VALUE (9999999999.99) must return HTTP 400
+        self.assertEqual(
+            self.client.post(
+                "/api/orders",
+                headers=self.headers,
+                json={
+                    "platform": "Shopee",
+                    "store_name": "BigShop",
+                    "item_name": "CombinedOverflow",
+                    "price": 6000000000,
+                    "shipping_cost": 5000000000,
+                    "date": today_str,
+                },
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/orders/{order_id}",
+                headers=self.headers,
+                json={"price": 6000000000, "shipping_cost": 5000000000},
+            ).status_code,
+            400,
+        )
+        # Ensure existing order was not corrupted by rejected PUT
+        unchanged_order = self.client.get("/api/orders", headers=self.headers).get_json()["data"][0]
+        self.assertEqual(unchanged_order["price"], 0.1)
+        self.assertEqual(unchanged_order["shipping_cost"], 0.2)
+
+    def test_legacy_templates_zero_raw_emojis(self):
+        import re
+        import unicodedata
+        from pathlib import Path
+
+        templates_dir = Path(app_module.__file__).resolve().parent / "templates"
+        html_files = sorted(templates_dir.rglob("*.html"))
+        self.assertGreater(len(html_files), 0, "Expected legacy Jinja templates under templates/")
+
+        emoji_re = re.compile(
+            r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\uFE0E\uFE0F\u200D\u20E3]"
+        )
+        offenders = []
+        for html_file in html_files:
+            content = html_file.read_text(encoding="utf-8")
+            rel = html_file.relative_to(templates_dir).as_posix()
+
+            # Verify zero raw emoji / pictographic / Symbol-Other characters
+            bad_chars = set(emoji_re.findall(content))
+            for ch in content:
+                if unicodedata.category(ch) == "So":
+                    bad_chars.add(ch)
+            if bad_chars:
+                offenders.append(f"{rel}: {sorted(bad_chars)}")
+
+            # Verify Jinja2 parses every template cleanly
+            self.app.jinja_env.parse(content)
+
+        self.assertEqual(offenders, [], f"Found raw emojis/pictographics in legacy templates: {offenders}")
+
 
 if __name__ == "__main__":
     unittest.main()

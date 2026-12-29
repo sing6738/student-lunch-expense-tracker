@@ -345,4 +345,130 @@ describe('web motion & GPU smoothness invariants (source + production bundle)', 
     assert.match(expenseCard, /emit\('edit',\s*props\.expense\)/, 'Expected ExpenseCard to emit edit')
     assert.match(expenseCard, /emit\('delete',\s*props\.expense\)/, 'Expected ExpenseCard to emit delete')
   })
+
+  it('enforces production JS chunk budgets (< 500 kB max, index < 150 kB) and keeps vendor-charts lazy-only', () => {
+    assert.ok(
+      fs.existsSync(staticAssetsDir),
+      'Expected built static/assets directory — run npm run build first'
+    )
+
+    const jsFiles = fs.readdirSync(staticAssetsDir).filter((f) => f.endsWith('.js'))
+    assert.ok(jsFiles.length > 0, 'Expected built JS chunks in static/assets')
+
+    const oversized: string[] = []
+    for (const jsFile of jsFiles) {
+      const size = fs.statSync(path.join(staticAssetsDir, jsFile)).size
+      if (size >= 500 * 1024) {
+        oversized.push(`${jsFile} (${(size / 1024).toFixed(2)} kB)`)
+      }
+    }
+    assert.deepEqual(
+      oversized,
+      [],
+      `Found JS chunks >= 500 kB: ${oversized.join(', ')}`
+    )
+
+    const indexChunk = jsFiles.find((f) => f.startsWith('index-'))
+    assert.ok(indexChunk, 'Expected entry chunk index-*.js in static/assets')
+    const indexSize = fs.statSync(path.join(staticAssetsDir, indexChunk)).size
+    assert.ok(
+      indexSize < 150 * 1024,
+      `Expected ${indexChunk} to be < 150 kB, got ${(indexSize / 1024).toFixed(2)} kB`
+    )
+
+    const chartsChunk = jsFiles.find((f) => f.startsWith('vendor-charts-'))
+    assert.ok(chartsChunk, 'Expected lazy vendor-charts-*.js chunk in static/assets')
+
+    const indexHtml = fs.readFileSync(
+      path.resolve(__dirname, '../../static/index.html'),
+      'utf8'
+    )
+    assert.doesNotMatch(
+      indexHtml,
+      /vendor-charts-/,
+      'Expected static/index.html NOT to eagerly preload vendor-charts-*'
+    )
+  })
+
+  it('enforces mobile sheet focus trap + body scroll lock in AppHeader.vue and >= 44px coarse-pointer touch targets', () => {
+    const appHeader = fs.readFileSync(
+      path.join(srcDir, 'components/common/AppHeader.vue'),
+      'utf8'
+    )
+    assert.match(appHeader, /event\.key\s*===\s*'Tab'/, 'Expected Tab key focus-trap handling in AppHeader.vue')
+    assert.match(appHeader, /event\.shiftKey/, 'Expected Shift+Tab reverse wrap in AppHeader.vue')
+    assert.match(
+      appHeader,
+      /document\.body\.style\.overflow\s*=\s*'hidden'/,
+      'Expected body scroll lock when mobile sheet opens in AppHeader.vue'
+    )
+    assert.match(
+      appHeader,
+      /document\.body\.style\.overflow\s*=\s*previousBodyOverflow/,
+      'Expected body scroll lock restoration in AppHeader.vue'
+    )
+    assert.match(
+      appHeader,
+      /onUnmounted\([\s\S]*?releaseMobileSheetLock/,
+      'Expected body scroll lock cleanup inside onUnmounted in AppHeader.vue'
+    )
+
+    const touchTargetFiles = [
+      'views/HistoryView.vue',
+      'components/expense/ExpenseFilters.vue',
+      'components/budget/BudgetSettings.vue',
+      'views/LunchRouletteView.vue',
+      'views/DashboardView.vue',
+    ]
+
+    for (const rel of touchTargetFiles) {
+      const content = fs.readFileSync(path.join(srcDir, rel), 'utf8')
+      const styleMatch = /<style[^>]*>([\s\S]*?)<\/style>/.exec(content)
+      assert.ok(styleMatch, `Expected <style> block in ${rel}`)
+
+      const root = postcss.parse(styleMatch[1])
+      let hasCoarse44px = false
+
+      root.walkAtRules('media', (atRule: any) => {
+        if (!/(pointer:\s*coarse|hover:\s*none)/.test(atRule.params)) return
+        atRule.walkDecls('min-height', (decl: any) => {
+          if (/^44px\b/.test(decl.value.trim())) {
+            hasCoarse44px = true
+          }
+        })
+      })
+
+      assert.ok(
+        hasCoarse44px,
+        `Expected ${rel} to declare min-height: 44px under coarse/touch @media query`
+      )
+    }
+  })
+
+  it('keeps unused validation packages (zod, @vee-validate/zod, vee-validate) out of frontend/package.json', () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8')
+    ) as {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+      overrides?: Record<string, unknown>
+    }
+    const forbidden = ['zod', '@vee-validate/zod', 'vee-validate']
+    const sections: Array<[string, Record<string, unknown> | undefined]> = [
+      ['dependencies', pkg.dependencies],
+      ['devDependencies', pkg.devDependencies],
+      ['overrides', pkg.overrides],
+    ]
+
+    for (const [sectionName, section] of sections) {
+      if (!section) continue
+      for (const dep of forbidden) {
+        assert.equal(
+          dep in section,
+          false,
+          `Unexpected unused dependency "${dep}" in frontend/package.json ${sectionName}`
+        )
+      }
+    }
+  })
 })

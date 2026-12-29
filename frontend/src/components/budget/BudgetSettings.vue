@@ -154,6 +154,9 @@ async function saveBudget() {
 }
 
 .preset-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 38px;
   padding: 0.35rem 0.85rem;
   border-radius: var(--border-radius-full);
@@ -180,6 +183,13 @@ async function saveBudget() {
   background: var(--primary-color);
   border-color: var(--primary-color);
   color: #ffffff;
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .preset-chip {
+    min-height: 44px;
+    padding: 0.5rem 0.95rem;
+  }
 }
 
 .field {

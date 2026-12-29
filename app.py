@@ -1,14 +1,15 @@
 import csv
-import math
 import os
 import io
 from datetime import date, datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from functools import wraps, lru_cache
 from flask import (
     Flask,
     Blueprint,
     Response,
     abort,
+    current_app,
     flash,
     jsonify,
     redirect,
@@ -28,7 +29,10 @@ from config import Config, resolve_database_uri, is_production_env
 from forms import BudgetForm, ExpenseForm, LoginForm, RegisterForm, ProfileForm, OnlineOrderForm, MonthlyBudgetForm
 from models import (
     EXPENSE_CATEGORIES,
+    MAX_MONEY_VALUE,
+    MONEY_QUANT,
     SYSTEM_RESTAURANT_NAMES,
+    ZERO_MONEY,
     Expense,
     Menu,
     Restaurant,
@@ -37,6 +41,8 @@ from models import (
     OnlineOrder,
     MonthlyBudget,
     bangkok_today,
+    to_decimal,
+    to_money_float,
 )
 from sqlalchemy.orm import joinedload, contains_eager
 
@@ -230,7 +236,7 @@ def seed_restaurants_and_menus():
         existing = {menu.menu_name for menu in restaurant.menus}
         for menu_name, price in menus:
             if menu_name not in existing:
-                db.session.add(Menu(restaurant=restaurant, menu_name=menu_name, price=price))
+                db.session.add(Menu(restaurant=restaurant, menu_name=menu_name, price=to_decimal(price)))
     db.session.commit()
 
 
@@ -238,7 +244,7 @@ def register_template_filters(app):
     @app.template_filter("baht")
     def baht(value):
         try:
-            return f"{float(value or 0):,.2f}"
+            return f"{to_decimal(value):,.2f}"
         except (ValueError, TypeError):
             return "0.00"
 
@@ -275,7 +281,7 @@ def _refresh_menu_cache():
     )
     payload = {
         str(restaurant.id): [
-            {"id": menu.id, "name": menu.menu_name, "price": menu.price}
+            {"id": menu.id, "name": menu.menu_name, "price": to_money_float(menu.price)}
             for menu in sorted(restaurant.menus, key=lambda item: item.menu_name)
         ]
         for restaurant in restaurants
@@ -325,8 +331,8 @@ def user_expenses_query(user_id):
     )
 
 
-def period_total(user_id, start_date, end_date):
-    return (
+def period_total(user_id, start_date, end_date) -> Decimal:
+    total = (
         db.session.query(func.coalesce(func.sum(Expense.price), 0))
         .filter(
             Expense.user_id == user_id,
@@ -335,6 +341,7 @@ def period_total(user_id, start_date, end_date):
         )
         .scalar()
     )
+    return to_decimal(total)
 
 
 def dashboard_chart_data(user_id):
@@ -347,13 +354,13 @@ def dashboard_chart_data(user_id):
         .order_by(Expense.expense_date.asc())
         .all()
     )
-    totals = {row[0]: float(row[1]) for row in rows}
+    totals = {row[0]: to_money_float(to_decimal(row[1])) for row in rows}
     labels = []
     values = []
     for offset in range(7):
         day = start + timedelta(days=offset)
         labels.append(day.strftime("%d/%m"))
-        values.append(totals.get(day, 0))
+        values.append(totals.get(day, 0.0))
     return {"labels": labels, "values": values}
 
 
@@ -394,7 +401,7 @@ def analytics_payload(user_id):
         .filter(Expense.user_id == user_id)
         .scalar()
     )
-    total_spent = (
+    total_spent = to_decimal(
         db.session.query(func.coalesce(func.sum(Expense.price), 0))
         .filter(Expense.user_id == user_id)
         .scalar()
@@ -411,21 +418,21 @@ def analytics_payload(user_id):
     daily_rows.reverse()  # Show in chronological order (oldest to newest)
 
     monthly_labels = [f"{int(month):02d}/{int(year)}" for year, month, _ in monthly_rows]
-    monthly_values = [float(total) for _, _, total in monthly_rows]
+    monthly_values = [to_money_float(to_decimal(total)) for _, _, total in monthly_rows]
 
     return {
         "favorite_restaurant": restaurant_rows[0][0] if restaurant_rows else "-",
         "favorite_menu": menu_rows[0][0] if menu_rows else "-",
-        "average_per_day": float(total_spent / day_count) if day_count else 0,
-        "monthly_total": period_total(user_id, today.replace(day=1), today),
+        "average_per_day": to_money_float(total_spent / Decimal(day_count)) if day_count else 0.0,
+        "monthly_total": to_money_float(period_total(user_id, today.replace(day=1), today)),
         "pie": {
             "labels": [row[0] for row in restaurant_rows],
-            "values": [float(row[2] or 0) for row in restaurant_rows],
+            "values": [to_money_float(to_decimal(row[2])) for row in restaurant_rows],
         },
         "bar": {"labels": monthly_labels, "values": monthly_values},
         "line": {
             "labels": [row[0].strftime("%d/%m") for row in daily_rows],
-            "values": [float(row[1] or 0) for row in daily_rows],
+            "values": [to_money_float(to_decimal(row[1])) for row in daily_rows],
         },
     }
 
@@ -447,13 +454,13 @@ def get_or_create_monthly_budget(user_id, year, month):
                 user_id=user_id,
                 year=year,
                 month=month,
-                monthly_income=prev.monthly_income,
-                fixed_internet=prev.fixed_internet,
-                fixed_phone=prev.fixed_phone,
-                fixed_water=prev.fixed_water,
-                fixed_electric=prev.fixed_electric,
-                fixed_rent=prev.fixed_rent,
-                fixed_other=prev.fixed_other,
+                monthly_income=to_decimal(prev.monthly_income),
+                fixed_internet=to_decimal(prev.fixed_internet),
+                fixed_phone=to_decimal(prev.fixed_phone),
+                fixed_water=to_decimal(prev.fixed_water),
+                fixed_electric=to_decimal(prev.fixed_electric),
+                fixed_rent=to_decimal(prev.fixed_rent),
+                fixed_other=to_decimal(prev.fixed_other),
                 fixed_other_note=prev.fixed_other_note,
             )
         else:
@@ -548,9 +555,11 @@ def register_routes(app):
                     new_daily_budget = None
                     update_daily_budget = False
                     if daily_budget is not None and str(daily_budget).strip():
-                        val = float(daily_budget)
-                        if not math.isfinite(val) or val < 0:
+                        val = to_decimal(str(daily_budget).strip())
+                        if val < ZERO_MONEY:
                             raise ValueError("งบประมาณต้องไม่ติดลบ")
+                        if val > MAX_MONEY_VALUE:
+                            raise ValueError("งบประมาณต้องไม่เกิน 9,999,999,999.99 บาท")
                         new_daily_budget = val
                         update_daily_budget = True
 
@@ -561,9 +570,15 @@ def register_routes(app):
                         cleaned_name = wishlist_name.strip()
                         if len(cleaned_name) > 100:
                             raise ValueError("ชื่อเป้าหมายต้องไม่เกิน 100 ตัวอักษร")
-                        price_val = float(wishlist_price) if wishlist_price and str(wishlist_price).strip() else 0.0
-                        if not math.isfinite(price_val) or price_val < 0:
+                        price_val = (
+                            to_decimal(str(wishlist_price).strip())
+                            if wishlist_price and str(wishlist_price).strip()
+                            else ZERO_MONEY
+                        )
+                        if price_val < ZERO_MONEY:
                             raise ValueError("ราคาเป้าหมายต้องไม่ติดลบ")
+                        if price_val > MAX_MONEY_VALUE:
+                            raise ValueError("ราคาเป้าหมายต้องไม่เกิน 9,999,999,999.99 บาท")
                         new_wishlist_name = cleaned_name
                         new_wishlist_price = price_val
                         update_wishlist = True
@@ -612,47 +627,64 @@ def register_routes(app):
 
         # Monthly Budget ของเดือนนี้
         mb = get_or_create_monthly_budget(user.id, today.year, today.month)
-        mb_setup_needed = mb.monthly_income == 0  # แจ้งเตือนหากยังไม่ได้ตั้งงบ
+        mb_income = to_decimal(mb.monthly_income)
+        mb_setup_needed = mb_income == ZERO_MONEY  # แจ้งเตือนหากยังไม่ได้ตั้งงบ
 
         if not mb_setup_needed:
-            daily_income = mb.monthly_income / last_day
-            total_income = days_attended * daily_income
+            daily_income = (mb_income / Decimal(last_day)).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+            total_income = daily_income * Decimal(days_attended)
             bills_goal = mb.total_fixed
         else:
-            daily_income = 100.0
-            total_income = days_attended * daily_income
-            bills_goal = 650
+            daily_income = Decimal("100.00")
+            total_income = daily_income * Decimal(days_attended)
+            bills_goal = Decimal("650.00")
 
-        total_savings = total_income - float(month_total or 0)
-        bills_saved = min(total_savings, bills_goal) if total_savings > 0 else 0
-        bills_progress = min(round((bills_saved / bills_goal) * 100, 1), 100) if bills_goal > 0 else 0
+        total_savings = total_income - month_total
+        bills_saved = min(total_savings, bills_goal) if total_savings > ZERO_MONEY else ZERO_MONEY
+        bills_progress = (
+            min(round(float((bills_saved / bills_goal) * Decimal("100")), 1), 100.0)
+            if bills_goal > ZERO_MONEY
+            else 0
+        )
         
         # เป้าหมายหักจากเงินออมรายวัน (Daily Savings)
         user_daily_budget = daily_income
-        daily_savings = (days_attended * user_daily_budget) - float(month_total or 0)
-        personal_savings = max(0, daily_savings)
+        daily_savings = (Decimal(days_attended) * user_daily_budget) - month_total
+        personal_savings = max(ZERO_MONEY, daily_savings)
 
         # หมวดหมู่
-        category_totals = {}
-        calendar_data = {}
+        category_totals_dec = {}
+        calendar_data_dec = {}
         for exp in month_expenses:
-            category_totals[exp.category] = category_totals.get(exp.category, 0) + exp.price
+            exp_price = to_decimal(exp.price)
+            category_totals_dec[exp.category] = category_totals_dec.get(exp.category, ZERO_MONEY) + exp_price
             d_str = exp.expense_date.strftime("%Y-%m-%d")
-            calendar_data[d_str] = calendar_data.get(d_str, 0) + exp.price
+            calendar_data_dec[d_str] = calendar_data_dec.get(d_str, ZERO_MONEY) + exp_price
+
+        # dashboard.html computes `amount / (month_total|float) * 100`, so pass float values
+        category_totals = {k: to_money_float(v) for k, v in category_totals_dec.items()}
+        calendar_data = {k: to_money_float(v) for k, v in calendar_data_dec.items()}
 
         cal_month = cal_module.monthcalendar(today.year, today.month)
 
         # คำนวณ % เทียบกับงบรายเดือน
         mb_spend_pct = 0
         mb_variable_budget = mb.remaining_for_variable
-        if mb_variable_budget > 0:
-            mb_spend_pct = min(round((float(month_total or 0) / mb_variable_budget) * 100, 1), 999)
+        if mb_variable_budget > ZERO_MONEY:
+            mb_spend_pct = min(round(float((month_total / mb_variable_budget) * Decimal("100")), 1), 999.0)
+
+        # dashboard.html computes `monthly_budget.remaining_for_variable - month_total|float`
+        mb_view = {
+            "monthly_income": to_money_float(mb.monthly_income),
+            "total_fixed": to_money_float(mb.total_fixed),
+            "remaining_for_variable": to_money_float(mb.remaining_for_variable),
+        }
 
         return render_template(
             "dashboard.html",
             today_total=today_total,
             week_total=week_total,
-            month_total=month_total,
+            month_total=to_money_float(month_total),
             latest_expenses=latest_expenses,
             chart_data=dashboard_chart_data(user.id),
             days_attended=days_attended,
@@ -667,7 +699,7 @@ def register_routes(app):
             calendar_data=calendar_data,
             cal_month=cal_month,
             today=today,
-            monthly_budget=mb,
+            monthly_budget=mb_view,
             mb_setup_needed=mb_setup_needed,
             mb_spend_pct=mb_spend_pct,
         )
@@ -690,7 +722,7 @@ def register_routes(app):
                 expense = Expense(
                     user_id=session["user_id"],
                     menu_id=menu.id,
-                    price=form.price.data,
+                    price=to_decimal(form.price.data),
                     category=form.category.data,
                     note=form.note.data.strip() if form.note.data else None,
                     expense_date=form.expense_date.data,
@@ -724,14 +756,20 @@ def register_routes(app):
                 try:
                     restaurant_id = int(item.get("restaurant_id"))
                     menu_id = int(item.get("menu_id"))
-                    price = float(item.get("price", 0))
+                    raw_price = item.get("price", 0)
+                    if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
+                        raise ValueError("missing price")
+                    price = to_decimal(raw_price)
                 except (TypeError, ValueError):
                     db.session.rollback()
                     return jsonify({"ok": False, "message": "ข้อมูลไม่ถูกต้องทั้งหมด"}), 400
 
-                if not math.isfinite(price) or price < 0:
+                if price < ZERO_MONEY:
                     db.session.rollback()
                     return jsonify({"ok": False, "message": "ราคาต้องไม่ติดลบ"}), 400
+                if price > MAX_MONEY_VALUE:
+                    db.session.rollback()
+                    return jsonify({"ok": False, "message": "ราคาต้องไม่เกิน 9,999,999,999.99 บาท"}), 400
 
                 menu = db.session.get(Menu, menu_id)
                 if menu is None or menu.restaurant_id != restaurant_id:
@@ -798,7 +836,7 @@ def register_routes(app):
                 flash("ข้อมูลเมนูไม่ถูกต้อง", "danger")
             else:
                 expense.menu_id = menu.id
-                expense.price = form.price.data
+                expense.price = to_decimal(form.price.data)
                 expense.category = form.category.data
                 expense.note = form.note.data.strip() if form.note.data else None
                 expense.expense_date = form.expense_date.data
@@ -842,7 +880,7 @@ def register_routes(app):
 
         pagination = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc()).paginate(
             page=page,
-            per_page=app.config["ITEMS_PER_PAGE"],
+            per_page=current_app.config["ITEMS_PER_PAGE"],
             error_out=False,
         )
         restaurants = (
@@ -892,7 +930,7 @@ def register_routes(app):
                 _sanitize_csv_cell(exp.menu.restaurant.name),
                 _sanitize_csv_cell(exp.menu.menu_name),
                 _sanitize_csv_cell(exp.category),
-                f"{exp.price:.2f}",
+                f"{to_decimal(exp.price):.2f}",
             ])
 
         filename = f"expenses_{bangkok_today().strftime('%Y-%m-%d')}.csv"
@@ -914,7 +952,11 @@ def register_routes(app):
         user = current_user()
         form = BudgetForm(obj=user)
         if form.validate_on_submit():
-            user.daily_budget = form.daily_budget.data
+            user.daily_budget = (
+                to_decimal(form.daily_budget.data)
+                if form.daily_budget.data is not None
+                else None
+            )
             db.session.commit()
             flash("บันทึกงบประมาณแล้ว", "success")
             return redirect(url_for("dashboard"))
@@ -942,13 +984,13 @@ def register_routes(app):
         form = MonthlyBudgetForm(obj=mb)
 
         if form.validate_on_submit():
-            mb.monthly_income = form.monthly_income.data or 0.0
-            mb.fixed_internet = form.fixed_internet.data or 0.0
-            mb.fixed_phone = form.fixed_phone.data or 0.0
-            mb.fixed_water = form.fixed_water.data or 0.0
-            mb.fixed_electric = form.fixed_electric.data or 0.0
-            mb.fixed_rent = form.fixed_rent.data or 0.0
-            mb.fixed_other = form.fixed_other.data or 0.0
+            mb.monthly_income = to_decimal(form.monthly_income.data)
+            mb.fixed_internet = to_decimal(form.fixed_internet.data)
+            mb.fixed_phone = to_decimal(form.fixed_phone.data)
+            mb.fixed_water = to_decimal(form.fixed_water.data)
+            mb.fixed_electric = to_decimal(form.fixed_electric.data)
+            mb.fixed_rent = to_decimal(form.fixed_rent.data)
+            mb.fixed_other = to_decimal(form.fixed_other.data)
             mb.fixed_other_note = form.fixed_other_note.data or None
             db.session.commit()
             flash(f"บันทึกงบประมาณเดือน {month:02d}/{year} เรียบร้อยแล้ว", "success")
@@ -960,7 +1002,7 @@ def register_routes(app):
         last_day = cal_module.monthrange(year, month)[1]
         month_end = date(year, month, last_day)
 
-        actual_spend = float(period_total(user.id, month_start, month_end))
+        actual_spend = period_total(user.id, month_start, month_end)
 
         # รายละเอียดหมวดหมู่
         month_expenses = Expense.query.filter(
@@ -970,7 +1012,7 @@ def register_routes(app):
         ).all()
         category_totals = {}
         for exp in month_expenses:
-            category_totals[exp.category] = category_totals.get(exp.category, 0) + exp.price
+            category_totals[exp.category] = category_totals.get(exp.category, ZERO_MONEY) + to_decimal(exp.price)
 
         # navigate months
         prev_month = month - 1 if month > 1 else 12
@@ -1021,15 +1063,16 @@ def register_routes(app):
             last_day = cal_module.monthrange(mb.year, mb.month)[1]
             month_start = date(mb.year, mb.month, 1)
             month_end = date(mb.year, mb.month, last_day)
-            actual = float(period_total(user.id, month_start, month_end))
+            actual = period_total(user.id, month_start, month_end)
+            net = to_decimal(mb.monthly_income) - mb.total_fixed - actual
             summary_data.append({
                 "year": mb.year,
                 "month": mb.month,
-                "income": mb.monthly_income,
-                "fixed": mb.total_fixed,
-                "variable_budget": mb.remaining_for_variable,
-                "actual_spend": actual,
-                "net": mb.monthly_income - mb.total_fixed - actual,
+                "income": to_money_float(mb.monthly_income),
+                "fixed": to_money_float(mb.total_fixed),
+                "variable_budget": to_money_float(mb.remaining_for_variable),
+                "actual_spend": to_money_float(actual),
+                "net": to_money_float(net),
                 "mb": mb,
             })
 
@@ -1049,9 +1092,9 @@ def register_routes(app):
             year=today.year,
             month=today.month,
         ).first()
-        if mb is None or mb.monthly_income == 0:
+        if mb is None or to_decimal(mb.monthly_income) == ZERO_MONEY:
             return jsonify({"setup_needed": True})
-        return jsonify({"setup_needed": False, "income": mb.monthly_income})
+        return jsonify({"setup_needed": False, "income": to_money_float(mb.monthly_income)})
 
     @app.route("/profile", methods=["GET", "POST"])
     @login_required
@@ -1078,7 +1121,11 @@ def register_routes(app):
                 return redirect(url_for("profile"))
 
         total_expenses = Expense.query.filter_by(user_id=user.id).count()
-        total_spent = db.session.query(func.coalesce(func.sum(Expense.price), 0)).filter(Expense.user_id == user.id).scalar()
+        total_spent = to_decimal(
+            db.session.query(func.coalesce(func.sum(Expense.price), 0))
+            .filter(Expense.user_id == user.id)
+            .scalar()
+        )
 
         return render_template("profile.html", form=form, total_expenses=total_expenses, total_spent=total_spent, today=bangkok_today())
 
@@ -1106,7 +1153,7 @@ def register_routes(app):
 
         pagination = query.order_by(OnlineOrder.order_date.desc(), OnlineOrder.created_at.desc(), OnlineOrder.id.desc()).paginate(
             page=page,
-            per_page=app.config["ITEMS_PER_PAGE"],
+            per_page=current_app.config["ITEMS_PER_PAGE"],
             error_out=False,
         )
 
@@ -1128,13 +1175,19 @@ def register_routes(app):
     def add_online_order():
         form = OnlineOrderForm()
         if form.validate_on_submit():
+            order_price = to_decimal(form.price.data)
+            order_shipping = to_decimal(form.shipping_cost.data)
+            if order_price + order_shipping > MAX_MONEY_VALUE:
+                flash("ยอดรวมราคาสินค้าและค่าส่งต้องไม่เกิน 9,999,999,999.99 บาท", "danger")
+                return render_template("add_online_order.html", form=form)
+
             order = OnlineOrder(
                 user_id=session["user_id"],
                 platform=form.platform.data,
                 store_name=form.store_name.data.strip(),
                 item_name=form.item_name.data.strip(),
-                price=form.price.data,
-                shipping_cost=form.shipping_cost.data or 0.0,
+                price=order_price,
+                shipping_cost=order_shipping,
                 status=form.status.data,
                 order_date=form.order_date.data,
                 tracking_number=form.tracking_number.data.strip() if form.tracking_number.data else None,
@@ -1151,11 +1204,11 @@ def register_routes(app):
                     db.session.flush()
                 menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name="สั่งของออนไลน์").first()
                 if not menu:
-                    menu = Menu(restaurant=restaurant, menu_name="สั่งของออนไลน์", price=0)
+                    menu = Menu(restaurant=restaurant, menu_name="สั่งของออนไลน์", price=ZERO_MONEY)
                     db.session.add(menu)
                     db.session.flush()
 
-                total_price = order.price + order.shipping_cost
+                total_price = to_decimal(order.price) + to_decimal(order.shipping_cost)
                 note_parts = [f"[{order.platform}] ร้าน: {order.store_name}", f"สินค้า: {order.item_name}"]
                 if order.tracking_number:
                     note_parts.append(f"เลขพัสดุ: {order.tracking_number}")
@@ -1185,11 +1238,17 @@ def register_routes(app):
         order = OnlineOrder.query.filter_by(id=order_id, user_id=session["user_id"]).first_or_404()
         form = OnlineOrderForm(obj=order)
         if form.validate_on_submit():
+            order_price = to_decimal(form.price.data)
+            order_shipping = to_decimal(form.shipping_cost.data)
+            if order_price + order_shipping > MAX_MONEY_VALUE:
+                flash("ยอดรวมราคาสินค้าและค่าส่งต้องไม่เกิน 9,999,999,999.99 บาท", "danger")
+                return render_template("add_online_order.html", form=form, order=order)
+
             order.platform = form.platform.data
             order.store_name = form.store_name.data.strip()
             order.item_name = form.item_name.data.strip()
-            order.price = form.price.data
-            order.shipping_cost = form.shipping_cost.data or 0.0
+            order.price = order_price
+            order.shipping_cost = order_shipping
             order.status = form.status.data
             order.order_date = form.order_date.data
             order.tracking_number = form.tracking_number.data.strip() if form.tracking_number.data else None
@@ -1209,11 +1268,11 @@ def register_routes(app):
                     db.session.flush()
                 menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name="สั่งของออนไลน์").first()
                 if not menu:
-                    menu = Menu(restaurant=restaurant, menu_name="สั่งของออนไลน์", price=0)
+                    menu = Menu(restaurant=restaurant, menu_name="สั่งของออนไลน์", price=ZERO_MONEY)
                     db.session.add(menu)
                     db.session.flush()
 
-                total_price = order.price + order.shipping_cost
+                total_price = to_decimal(order.price) + to_decimal(order.shipping_cost)
                 note_parts = [f"[{order.platform}] ร้าน: {order.store_name}", f"สินค้า: {order.item_name}"]
                 if order.tracking_number:
                     note_parts.append(f"เลขพัสดุ: {order.tracking_number}")
@@ -1293,11 +1352,11 @@ def register_routes(app):
                     db.session.flush()
                 menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name="สั่งของออนไลน์").first()
                 if not menu:
-                    menu = Menu(restaurant=restaurant, menu_name="สั่งของออนไลน์", price=0)
+                    menu = Menu(restaurant=restaurant, menu_name="สั่งของออนไลน์", price=ZERO_MONEY)
                     db.session.add(menu)
                     db.session.flush()
 
-                total_price = order.price + order.shipping_cost
+                total_price = to_decimal(order.price) + to_decimal(order.shipping_cost)
                 note_parts = [f"[{order.platform}] ร้าน: {order.store_name}", f"สินค้า: {order.item_name}"]
                 if order.tracking_number:
                     note_parts.append(f"เลขพัสดุ: {order.tracking_number}")
@@ -1433,9 +1492,10 @@ def register_routes(app):
         menu_name = request.form.get("menu_name", "").strip()
         price_val = request.form.get("price", "")
         try:
-            price = float(str(price_val).strip())
-            if not math.isfinite(price):
-                raise ValueError("non-finite")
+            price_str = str(price_val).strip()
+            if not price_str:
+                raise ValueError("empty")
+            price = to_decimal(price_str)
         except (ValueError, TypeError):
             flash("ราคาเมนูต้องเป็นตัวเลขที่ถูกต้อง", "danger")
             return redirect(url_for("manage_menus"))
@@ -1444,8 +1504,10 @@ def register_routes(app):
             flash("กรุณากรอกชื่อเมนู", "danger")
         elif len(menu_name) > 100:
             flash("ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร", "danger")
-        elif price < 0:
+        elif price < ZERO_MONEY:
             flash("ราคาเมนูต้องไม่ต่ำกว่า 0 บาท", "danger")
+        elif price > MAX_MONEY_VALUE:
+            flash("ราคาเมนูต้องไม่เกิน 9,999,999,999.99 บาท", "danger")
         else:
             existing = Menu.query.filter(
                 Menu.restaurant_id == restaurant_id,
@@ -1473,9 +1535,10 @@ def register_routes(app):
         menu_name = request.form.get("menu_name", "").strip()
         price_val = request.form.get("price", "")
         try:
-            price = float(str(price_val).strip())
-            if not math.isfinite(price):
-                raise ValueError("non-finite")
+            price_str = str(price_val).strip()
+            if not price_str:
+                raise ValueError("empty")
+            price = to_decimal(price_str)
         except (ValueError, TypeError):
             flash("ราคาเมนูต้องเป็นตัวเลขที่ถูกต้อง", "danger")
             return redirect(url_for("manage_menus"))
@@ -1484,8 +1547,10 @@ def register_routes(app):
             flash("กรุณากรอกชื่อเมนู", "danger")
         elif len(menu_name) > 100:
             flash("ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร", "danger")
-        elif price < 0:
+        elif price < ZERO_MONEY:
             flash("ราคาเมนูต้องไม่ต่ำกว่า 0 บาท", "danger")
+        elif price > MAX_MONEY_VALUE:
+            flash("ราคาเมนูต้องไม่เกิน 9,999,999,999.99 บาท", "danger")
         else:
             existing = Menu.query.filter(
                 Menu.restaurant_id == menu.restaurant_id,
@@ -1529,7 +1594,7 @@ def register_routes(app):
             abort(404)
         return jsonify(
             [
-                {"id": menu.id, "name": menu.menu_name, "price": menu.price}
+                {"id": menu.id, "name": menu.menu_name, "price": to_money_float(menu.price)}
                 for menu in restaurant.menus
             ]
         )

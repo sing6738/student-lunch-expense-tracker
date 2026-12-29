@@ -5,7 +5,6 @@ The bot only accepts private chats and links each chat using a one-time code
 generated from the user's Profile page (never share your password in chat!).
 """
 import json
-import math
 import os
 import re
 import time
@@ -21,13 +20,16 @@ load_dotenv()
 from app import app
 from models import (
     Expense,
+    MAX_MONEY_VALUE,
     Menu,
     Restaurant,
     SYSTEM_RESTAURANT_NAMES,
     TelegramLink,
     TelegramLinkCode,
+    ZERO_MONEY,
     bangkok_today,
     db,
+    to_decimal,
     utc_now,
 )
 
@@ -68,7 +70,7 @@ def default_menu():
         db.session.flush()
     menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name="บันทึกผ่าน Telegram").first()
     if not menu:
-        menu = Menu(restaurant_id=restaurant.id, menu_name="บันทึกผ่าน Telegram", price=0)
+        menu = Menu(restaurant_id=restaurant.id, menu_name="บันทึกผ่าน Telegram", price=ZERO_MONEY)
         db.session.add(menu)
         db.session.flush()
     return menu
@@ -156,24 +158,28 @@ def handle_message(message):
 
     today = bangkok_today()
     if text == "/today":
-        total = db.session.query(db.func.sum(Expense.price)).filter(
-            Expense.user_id == link.user_id,
-            Expense.expense_date == today,
-        ).scalar() or 0
+        total = to_decimal(
+            db.session.query(db.func.sum(Expense.price)).filter(
+                Expense.user_id == link.user_id,
+                Expense.expense_date == today,
+            ).scalar()
+        )
         reply(chat_id, f"ยอดใช้จ่ายวันนี้ ({today.isoformat()}): {total:,.2f} บาท")
         return
 
     if text == "/budget":
-        total = db.session.query(db.func.sum(Expense.price)).filter(
-            Expense.user_id == link.user_id,
-            Expense.expense_date == today,
-        ).scalar() or 0
-        daily = link.user.daily_budget or 0
-        if daily <= 0:
+        total = to_decimal(
+            db.session.query(db.func.sum(Expense.price)).filter(
+                Expense.user_id == link.user_id,
+                Expense.expense_date == today,
+            ).scalar()
+        )
+        daily = to_decimal(link.user.daily_budget)
+        if daily <= ZERO_MONEY:
             reply(chat_id, f"วันนี้ใช้ไป {total:,.2f} บาท (ยังไม่ได้ตั้งงบรายวัน)")
         else:
             remaining = daily - total
-            status = "เกินงบ" if remaining < 0 else "คงเหลือ"
+            status = "เกินงบ" if remaining < ZERO_MONEY else "คงเหลือ"
             reply(
                 chat_id,
                 f"งบรายวัน: {daily:,.2f} บาท\n"
@@ -192,18 +198,20 @@ def handle_message(message):
             reply(chat_id, "ยังไม่มีรายการให้ยกเลิกครับ")
             return
         desc = latest.note or (latest.menu.menu_name if latest.menu else "รายการ")
-        price = latest.price
+        price = to_decimal(latest.price)
         db.session.delete(latest)
         db.session.commit()
         reply(chat_id, f"ยกเลิกรายการล่าสุดแล้ว: {desc} ({price:,.2f} บาท)")
         return
 
     if text == "/summary":
-        total = db.session.query(db.func.sum(Expense.price)).filter(
-            Expense.user_id == link.user_id,
-            db.extract("year", Expense.expense_date) == today.year,
-            db.extract("month", Expense.expense_date) == today.month,
-        ).scalar() or 0
+        total = to_decimal(
+            db.session.query(db.func.sum(Expense.price)).filter(
+                Expense.user_id == link.user_id,
+                db.extract("year", Expense.expense_date) == today.year,
+                db.extract("month", Expense.expense_date) == today.month,
+            ).scalar()
+        )
         reply(chat_id, f"ยอดค่าอาหารเดือนนี้: {total:,.2f} บาท")
         return
 
@@ -211,11 +219,18 @@ def handle_message(message):
     if not match:
         reply(chat_id, "รูปแบบไม่ถูกต้อง ลองส่ง: ข้าวมันไก่ 50")
         return
-    note, amount = match.groups()
+    note, amount_raw = match.groups()
     note = note.strip()[:200]
-    amount = float(amount)
-    if not math.isfinite(amount) or amount <= 0:
+    try:
+        amount = to_decimal(amount_raw)
+    except ValueError:
+        reply(chat_id, "จำนวนเงินไม่ถูกต้องหรือมีค่าเกินขีดจำกัด (สูงสุด 9,999,999,999.99 บาท)")
+        return
+    if amount <= ZERO_MONEY:
         reply(chat_id, "ราคาต้องมากกว่า 0 บาท")
+        return
+    if amount > MAX_MONEY_VALUE:
+        reply(chat_id, "ราคาต้องไม่เกิน 9,999,999,999.99 บาท")
         return
     menu = default_menu()
     expense = Expense(

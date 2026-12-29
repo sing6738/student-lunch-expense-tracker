@@ -187,3 +187,81 @@
 ### ข้อเสนอแนะเพิ่มเติมในอนาคต (Non-Blocking Future Polish)
 - เมื่อยังไม่ได้ตั้ง `daily_budget` (`null`/`0`) และมียอดใช้จ่ายวันนี้ `GET /api/budget` คืน `remaining_today = -spent_today` ซึ่ง `BudgetView`/`DashboardView` แสดงสีปกติ (ไม่แดง/ไม่เตือนเกินงบแล้ว) ในอนาคตอาจเลือกแสดง `"—"` แทนค่าติดลบเพื่อให้สื่อความหมายสอดคล้องกับฟอร์มบันทึก
 
+---
+
+## 8. การยกระดับเพิ่มเติม (Follow-Up Polish, Bundle Splitting, Security Audit & Numeric Money — Phases 1–5)
+
+เพื่อปิดข้อสังเกตและข้อเสนอแนะทั้งหมดจาก Section 6–7 ให้สมบูรณ์ ทีม Swarm ได้ดำเนินการยกระดับเพิ่มเติม 5 เฟส (`#53`, `#54`, `#56`, `#57`, `#59`) รวมถึงการแก้ไขครบทั้ง 3 จุดจากการรีวิวรอบที่ 3 ของ Carbon (`#61` → `#64`, `#65`) โดยคงความเข้ากันได้ของสัญญา API และผ่านชุดทดสอบครบ 100%
+
+### 8.1 สรุปรายการยกระดับทั้ง 5 เฟส
+
+| เฟส | Agent / Ref | ขอบเขตการเปลี่ยนแปลง | ไฟล์หลักที่แก้ไข | การทดสอบป้องกันซ้ำ |
+|---|---|---|---|---|
+| **Phase 1** | `p1-ux-a11y` (`#54`, `#64`) | **Mobile UX & Accessibility Polish**: แสดงสถานะยังไม่ตั้งงบรายวันอย่างชัดเจน (`DashboardView.vue` แสดง `"ตั้งเป้าหมาย"` + ยอด `"ใช้จ่ายวันนี้"`, `BudgetView.vue` แสดง `"—"` ใน `"ตั้งงบไว้"`/`"คงเหลือ"`, `BudgetSummary.daily_budget: number \| null`), ขยาย touch target รองเป็น `min-height: 44px` ใต้ `@media (hover: none), (pointer: coarse), (max-width: 767px)`, เพิ่ม focus trap (`Tab`/`Shift+Tab`) + `document.body.style.overflow = 'hidden'` lock & cleanup ใน `AppHeader.vue` พร้อมปิดเมนูอัตโนมัติเมื่อข้าม breakpoint ทั้ง desktop ↔ mobile | `types/budget.ts`, `DashboardView.vue`, `BudgetView.vue`, `HistoryView.vue`, `ExpenseFilters.vue`, `BudgetSettings.vue`, `LunchRouletteView.vue`, `AppHeader.vue` | `frontend/tests/motion.test.ts` (focus trap, body scroll lock & 44px coarse-pointer PostCSS check) |
+| **Phase 2** | `p2-bundle-deps` (`#56`) | **Bundle Splitting, Dependency Cleanup & Security Audit**: ถอดแพ็กเกจที่ไม่ได้ใช้งาน (`zod`, `@vee-validate/zod`, `vee-validate`), แทน `useField` ใน `MenuSelector.vue` / `RestaurantSelector.vue` ด้วย `computed` binding, ปิดช่องโหว่ `npm audit` ทั้ง 6 รายการ (2 High + 4 Moderate → **0 vulnerabilities**) ด้วย targeted override `"workbox-build": { "glob": "^15.0.19" }` โดยไม่ลดรุ่น `vite-plugin-pwa@1.3.0` และไม่แตะ PrimeVue MIT overrides ทั้ง 5 รายการ, ตั้งค่า Vite 8 / Rolldown `build.rolldownOptions.output.codeSplitting.groups` แยก vendor chunks และให้ `vendor-charts` โหลดแบบ lazy-only | `frontend/package.json`, `frontend/package-lock.json`, `frontend/vite.config.ts`, `MenuSelector.vue`, `RestaurantSelector.vue` | `frontend/tests/motion.test.ts` (chunk size `< 500 kB`, entry `< 150 kB`, lazy `vendor-charts`, forbidden deps check) + `npm audit` |
+| **Phase 3** | `p3-legacy-templates` (`#53`) | **Legacy Jinja Templates Zero Raw Emojis**: แทนที่ raw emoji ทั้ง 9 จุดใน 3 เทมเพลต (`base.html` 1 จุดเป็น inline vector SVG, `dashboard.html` 7 จุด, `monthly_budget_summary.html` 1 จุด) ด้วย Bootstrap Icons 1.11.3 พร้อม `aria-hidden="true"` — สแกนครบทั้ง 17 ไฟล์ใน `templates/**/*.html` พบ **0 raw emojis/pictographics** | `templates/base.html`, `templates/dashboard.html`, `templates/monthly_budget_summary.html` | `tests/test_api.py` (`test_legacy_templates_zero_raw_emojis`) |
+| **Phase 4** | `p4-numeric-money` (`#57`, `#65`) | **Numeric(12, 2) Money Migration & Exact Decimal Math**: ย้ายคอลัมน์เงินทั้งหมด **13 คอลัมน์** ข้าม 5 โมเดล (`User.daily_budget`, `User.wishlist_price`, `Menu.price`, `Expense.price`, `OnlineOrder.price`, `OnlineOrder.shipping_cost`, `MonthlyBudget.monthly_income`, `fixed_internet`, `fixed_phone`, `fixed_water`, `fixed_electric`, `fixed_rent`, `fixed_other`) จาก `Float` เป็น `Numeric(12, 2, asdecimal=True)`, เพิ่ม `MAX_MONEY_VALUE` / `to_decimal` (ดัก `InvalidOperation` → `ValueError`) / `to_money_float`, คำนวณทุก endpoint/legacy/Telegram Bot ด้วย `Decimal` แบบไม่มี float drift พร้อม overflow guard (`<= 9,999,999,999.99` รวมถึงผลรวม `price + shipping_cost`), สร้าง Alembic migration `20261229_0002` และแก้บั๊กแฝง `current_app.config["ITEMS_PER_PAGE"]` ใน `app.py` | `models.py`, `api.py`, `forms.py`, `app.py`, `telegram_bot.py`, `migrations/versions/20261229_0002_numeric_money_columns.py` | `tests/test_api.py` (`test_numeric_money_columns_precision_and_no_float_drift`), `tests/test_telegram_bot.py` (`test_rejects_amount_exceeding_max_money_value`) |
+| **Phase 5** | `p5-integrate-verify` (`#59`, R3) | **Integration Regression Tests, Final Build & Report**: เพิ่ม regression tests ฝั่ง Backend (+2 API +1 Telegram Bot) และ Frontend (+3), รัน production build และ full CI verification ตามลำดับครบทุกชุด และอัปเดตรายงานฉบับนี้ | `tests/test_api.py`, `tests/test_telegram_bot.py`, `frontend/tests/motion.test.ts`, `static/**`, `docs/bug-and-motion-audit-report.md` | Full CI matrix ด้านล่าง |
+
+### 8.2 การแก้ไขตามผลการรีวิวรอบที่ 3 ของ Carbon (`#61` → `#64`, `#65`)
+
+| # | ความรุนแรง | Owner | ไฟล์ที่แก้ไข | สาเหตุที่พบใน `#61` | แนวทางแก้ไข | Regression Test |
+|---|:---:|---|---|---|---|---|
+| R3-1 | **High** | `p4-numeric-money` (`#65`) | `models.py:26-38` | `to_decimal()` เรียก `.quantize()` นอก `try/except InvalidOperation` ทำให้ค่าใหญ่ (`>= 1e26` เช่น `1e30`, `"1e30"`, `"9"*30`) หลุดเป็น HTTP `500` แทน `400` | ครอบ `.quantize(...)` ด้วย `try ... except InvalidOperation as exc: raise ValueError(...) from exc` ทั้งสองสาขา และ export `MAX_MONEY_VALUE = Decimal("9999999999.99")` จาก `models.py` | `tests/test_api.py` (`1e30`, `"1e30"`, `"9"*30` → HTTP `400` ข้าม 4 endpoints) |
+| R3-2 | **Med** | `p4-numeric-money` (`#65`) | `models.py`, `api.py`, `forms.py`, `app.py`, `telegram_bot.py` | ผลรวม `OnlineOrder.price + shipping_cost` (`6e9 + 5e9`), `telegram_bot.py`, และ legacy `forms.py`/`app.py` ขาด upper-bound guard `MAX_MONEY_VALUE` เสี่ยง PostgreSQL `Numeric(12, 2)` `DataError` | บังคับ `price + shipping_cost <= MAX_MONEY_VALUE` ใน `POST`/`PUT /api/orders` (HTTP `400` + rollback), เพิ่ม `max=9999999999.99` ใน `forms.py` 11 ฟิลด์, เพิ่ม guard ใน legacy `app.py` และคืนข้อความไทยสุภาพใน `telegram_bot.py` | `tests/test_api.py` (`6e9 + 5e9` `POST`/`PUT` → `400`), `tests/test_telegram_bot.py` (`test_rejects_amount_exceeding_max_money_value`) |
+| R3-3 | **Low** | `p1-ux-a11y` (`#64`) | `frontend/src/components/common/AppHeader.vue:83-90` | `handleViewportChange` จัดการเฉพาะ mobile → desktop ทำให้ย่อหน้าจอจาก desktop → mobile ขณะเปิดเมนูเกิด `.mobile-dropdown-sheet` ที่ไม่ล็อก scroll และไม่ trap focus | ปิดเมนูอัตโนมัติทุกครั้งที่ข้าม breakpoint (`if (showMoreMenu.value) closeMoreMenu(false)`) พร้อมคลาย scroll lock หากค้างอยู่ และ rebuild `static/**` | `vue-tsc -b` + `npm run build` + `motion.test.ts` |
+
+### 8.3 รายละเอียด Production Bundle หลังแยก Chunk และรีบิลด์ R3 (`static/assets/`)
+
+หลังเปิดใช้ Rolldown `codeSplitting.groups` ขนาด Entry Chunk ลดลงจาก **`602.81 kB` → `44.26 kB`** (**ลดลง 92.7%**), ไม่มี chunk ใดเกิน `500 kB` (**0 chunk-size warnings**, **0 deprecation warnings**), และ `static/index.html` ไม่ preload `vendor-charts-*` (โหลดเฉพาะเมื่อเข้าหน้ากราฟ):
+
+| Chunk (`static/assets/`) | Raw Size | Gzip Size | บทบาท / การโหลด |
+|---|---:|---:|---|
+| `index-L3PGFDyx.js` | `44.26 kB` | `13.21 kB` | App Entry (Initial) |
+| `vendor-vue-0feglI1a.js` | `111.59 kB` | `43.06 kB` | Vue + Vue Router + Pinia (Initial preload) |
+| `vendor-primevue-tBe_RB8A.js` | `131.19 kB` | `32.05 kB` | PrimeVue Core (Initial preload) |
+| `vendor-offline-FsFZEWwb.js` | `156.31 kB` | `52.08 kB` | Axios + Dexie + Workbox (Initial preload) |
+| `vendor-primevue-theme-C03KspUO.js` | `246.79 kB` | `32.93 kB` | PrimeVue Aura Theme Preset (Initial preload) |
+| `vendor-charts-C3259biA.js` | `193.64 kB` | `67.24 kB` | Chart.js + vue-chartjs (**Lazy-only**, ไม่ preload ใน `index.html`) |
+| `HistoryView-bgtVoP3f.js` | `340.70 kB` | `75.17 kB` | Route Chunk — หน้าประวัติรายการ (Lazy) |
+| `DashboardView-DMd40Wue.js` | `21.77 kB` | `6.40 kB` | Route Chunk — หน้าหลักวันนี้ (Lazy) |
+| `LunchRouletteView-qI_50aRN.js` | `21.17 kB` | `6.70 kB` | Route Chunk — สุ่มเมนูมื้อเที่ยง (Lazy) |
+| `OnlineOrdersView-Z0hxc55_.js` | `20.12 kB` | `6.26 kB` | Route Chunk — สั่งซื้อออนไลน์ (Lazy) |
+| `AnalyticsView-CHe-TICc.js` | `16.45 kB` | `5.46 kB` | Route Chunk — สถิติและกราฟ (Lazy) |
+| `index-Dy7N1-dQ.css` | `39.52 kB` | `8.57 kB` | Global Stylesheet |
+| PWA Precache (`sw.js`) | **76 entries** | **2,167.50 KiB** | `vite-plugin-pwa v1.3.0` (`generateSW`) |
+
+### 8.4 ผลการตรวจสอบ CI หลังแก้ไข Carbon Round-3 (Authoritative Verification)
+
+| รายการตรวจ | คำสั่ง | ผลรอบก่อน (R2) | ผลล่าสุด (Phase 5 + R3 Fixes) | สถานะ |
+|---|---|---:|---:|:---:|
+| Frontend Production Build + Prime MIT + `vue-tsc -b` | `cd frontend && npm run build` | 1.16s, 71 entries, 1 chunk warning | **876ms**, **9 Prime MIT packages**, `vue-tsc -b` exit `0`, **0 chunk/deprecation warnings**, **76 entries (2167.50 KiB)** | ผ่าน |
+| Frontend Unit & Regression Tests | `cd frontend && npm test` | 23/23 pass (3 suites) | **26/26 pass, 0 fail** (3 suites, `196.61ms`) — `constants`: 6, `date`: 5, `motion`: 15 | ผ่าน |
+| Security & Dependency Audit | `cd frontend && npm audit` | 6 vulnerabilities (2 High, 4 Mod) | **`found 0 vulnerabilities`** | ผ่าน |
+| Python Syntax Check | `python3 -m py_compile app.py api.py models.py forms.py config.py telegram_bot.py migrations/versions/20261229_0002_numeric_money_columns.py` | exit `0` (6 ไฟล์) | **exit `0`** (รวม migration script 7 ไฟล์) | ผ่าน |
+| Python Unit & Regression Tests | `python3 -m unittest discover -s tests -v` | 25/25 OK | **28/28 OK** (`22.444s`, 0 failures/warnings) — `test_api.py`: 21, `test_telegram_bot.py`: 7 | ผ่าน |
+| Production CSS `:hover` AST Guard | `motion.test.ts` (PostCSS) | 71 guarded, 0 unguarded | **71 guarded, 0 unguarded** | ผ่าน |
+| Zero Raw Emoji Scan (SPA + Legacy Templates) | `motion.test.ts` + `test_api.py` | SPA 0 / Legacy 9 | **SPA 0 hits / Legacy 17 templates 0 hits** | ผ่าน |
+
+### 8.5 ผลการรีวิวและอนุมัติรอบที่ 3 จาก Carbon (Carbon Round-3 Final Sign-Off — `#70`)
+
+- **สถานะปัจจุบัน**: เสร็จสิ้น — **CARBON REVIEW APPROVED (Round 3)** (`#70`, `gemini-4-carbon-high`)
+- **ผู้ตรวจทาน**: `p6-carbon-r3` (`gemini-4-carbon-high`) — ตรวจทานซ้ำรอบที่ 3 แบบ Read-Only 100% ยืนยันว่าข้อบกพร่องทั้ง 3 รายการจาก `#61` (`R3-1` High, `R3-2` Medium, `R3-3` Low) ได้รับการแก้ไขครบถ้วนสมบูรณ์ทั้งใน source code และไฟล์ production bundle ใน `static/**` (`#64`, `#65`, `#67`) โดยไม่พบ regression ใด ๆ เพิ่มเติม
+
+#### ตารางคะแนน Technical & UX Scorecard (Round 3 — `40 / 40`)
+
+| มิติการประเมิน (Dimension) | สถานะ | คะแนน | สรุปผลการตรวจยืนยันเชิงเทคนิค |
+|---|:---:|:---:|---|
+| **1. Numeric Money & Migration Correctness** | **PASS** | **10 / 10** | คอลัมน์เงินทั้ง **13 คอลัมน์** ข้าม 5 โมเดลใช้ `Numeric(12, 2, asdecimal=True)`, `to_decimal()` แปลงผ่าน `str()` + `ROUND_HALF_UP` และดัก `InvalidOperation -> ValueError` ทั้งสองสาขา, บังคับ `MAX_MONEY_VALUE = Decimal("9999999999.99")` จากแหล่งเดียวครบทั้ง `api.py` (รวม `price + shipping_cost` พร้อม `rollback()`), `forms.py` (11 ฟิลด์), `app.py`, `telegram_bot.py` และ Alembic migration `20261229_0002` รองรับ upgrade/downgrade สะอาด |
+| **2. UX, Accessibility & Motion Discipline** | **PASS** | **10 / 10** | สถานะยังไม่ตั้งงบรายวันชัดเจน (`DashboardView.vue`, `BudgetView.vue`, `types/budget.ts`), touch target รอง `>= 44px` ใต้ coarse/touch `@media` ครบ 5 ไฟล์, `AppHeader.vue` (ยืนยันใน `index-L3PGFDyx.js`) มี focus trap (`Tab`/`Shift+Tab`), body scroll lock/restore, `onUnmounted` cleanup และ `handleViewportChange()` ปิดเมนู+คลาย lock ทั้งสองทิศทางเมื่อข้าม breakpoint `767px`, คง GPU `translate3d` และ `:hover` AST guard (`71` guarded / `0` unguarded) |
+| **3. Bundle Splitting, PWA & Dependency Security** | **PASS** | **10 / 10** | ถอด `zod`/`@vee-validate/zod`/`vee-validate` เกลี้ยง, `npm audit` **`0 vulnerabilities`** (PrimeVue MIT 9/9 ผ่านครบ), Rolldown `codeSplitting.groups` ลด entry เหลือ **`44.26 kB`** (`index-L3PGFDyx.js`, `-92.7%`), ทุก JS chunk `< 500 kB`, `vendor-charts-C3259biA.js` (`193.64 kB`) โหลดแบบ lazy-only และ Workbox `RegExpRoute` (`api-cache`, 76 precache entries) ใน `static/sw.js` ถูกต้องครบถ้วน |
+| **4. Tests & Report Integrity** | **PASS** | **10 / 10** | Legacy Jinja ทั้ง 17 ไฟล์มี **0 raw emojis/pictographics**, regression tests ครอบคลุม `0.10 + 0.20` exact math, `10**10` / `1e30` / `"1e30"` / `"9"*30` / `6e9 + 5e9` overflow HTTP `400`, Telegram Bot upper-bound guard, chunk budget, focus trap/scroll lock, 44px touch targets และ forbidden deps พร้อมตัวเลขและ hash ในรายงานตรงกับไฟล์จริงทุกจุด |
+
+#### ผลตรวจยืนยันแบบ Read-Only จาก Carbon (`#70`)
+- `python3 -m py_compile app.py api.py models.py forms.py config.py telegram_bot.py migrations/versions/20261229_0002_numeric_money_columns.py` → **exit `0`**
+- `python3 -m unittest discover -s tests -v` → **28/28 OK** (`21.057s`, `test_api.py`: 21, `test_telegram_bot.py`: 7)
+- `cd frontend && npm test` → **26/26 pass, 0 fail** (3 suites, `223.75ms`)
+- `cd frontend && npm audit` → **`found 0 vulnerabilities`**
+
+#### หมายเหตุเพิ่มเติมสำหรับอนาคต (Non-Blocking Future Note)
+- หากในอนาคตเปิดใช้งาน `PRAGMA foreign_keys = ON` บน SQLite connection ควรครอบ `PRAGMA foreign_keys=OFF/ON` รอบ `op.batch_alter_table(...)` ใน migration script ใหม่ ๆ (ค่าเริ่มต้นของ SQLite และโปรเจกต์ปัจจุบันเป็น `OFF` จึงรัน `upgrade`/`downgrade` ของ `20261229_0002` ได้ผ่านสะอาด 100%)

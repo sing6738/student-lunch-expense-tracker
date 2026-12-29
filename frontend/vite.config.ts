@@ -147,11 +147,41 @@ export default defineConfig({
   build: {
     outDir: '../static',
     emptyOutDir: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         entryFileNames: `assets/[name]-[hash].js`,
         chunkFileNames: `assets/[name]-[hash].js`,
-        assetFileNames: `assets/[name]-[hash].[ext]`
+        assetFileNames: `assets/[name]-[hash].[ext]`,
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-vue',
+              test: /[\\/]node_modules[\\/](?:vue|@vue|vue-router|pinia)[\\/]/,
+              priority: 40
+            },
+            {
+              name: 'vendor-primevue-theme',
+              test: /[\\/]node_modules[\\/](?:@primevue[\\/]themes|@primeuix[\\/]themes|@primeuix[\\/]styles|@primeuix[\\/]styled)[\\/]/,
+              priority: 35
+            },
+            {
+              name: 'vendor-charts',
+              test: /[\\/]node_modules[\\/](?:chart\.js|vue-chartjs|@kurkle[\\/]color)[\\/]/,
+              priority: 30
+            },
+            {
+              name: 'vendor-offline',
+              test: /[\\/]node_modules[\\/](?:dexie|workbox-window|axios)[\\/]/,
+              priority: 25
+            },
+            {
+              name: 'vendor-primevue',
+              test: /[\\/]node_modules[\\/](?:primevue|@primevue|@primeuix)[\\/]/,
+              tags: ['$initial'],
+              priority: 20
+            }
+          ]
+        }
       }
     }
   }

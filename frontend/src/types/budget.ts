@@ -3,7 +3,7 @@ export interface Budget {
 }
 
 export interface BudgetSummary {
-  daily_budget: number;
+  daily_budget: number | null;
   spent_today: number;
   remaining_today: number;
   is_over_budget: boolean;

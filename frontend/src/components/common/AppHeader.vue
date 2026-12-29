@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useExpensesStore } from '@/stores/expenses'
 import { useRouter, useRoute } from 'vue-router'
@@ -14,11 +14,80 @@ const route = useRoute()
 const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
 const showMoreMenu = ref(false)
 const moreMenuRef = ref<HTMLElement | null>(null)
+const mobileMoreBtnRef = ref<HTMLButtonElement | null>(null)
+const mobileSheetRef = ref<HTMLElement | null>(null)
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ')
+
+let isMobileSheetLocked = false
+let previousBodyOverflow: string | null = null
+let previousActiveElement: HTMLElement | null = null
+let restoreFocusOnClose = true
+let mobileMediaQuery: MediaQueryList | null = null
 
 const moreRoutes = ['/budget', '/monthly-budget', '/manage-menus', '/orders', '/profile']
 const isMoreRouteActive = computed(() =>
   moreRoutes.some((prefix) => route.path.startsWith(prefix))
 )
+
+function isMobileViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(max-width: 767px)').matches
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true'
+  )
+}
+
+function closeMoreMenu(restoreFocus = true) {
+  restoreFocusOnClose = restoreFocus
+  showMoreMenu.value = false
+}
+
+function toggleMoreMenu() {
+  if (showMoreMenu.value) {
+    closeMoreMenu(true)
+  } else {
+    showMoreMenu.value = true
+  }
+}
+
+function releaseMobileSheetLock(restoreFocus: boolean) {
+  if (!isMobileSheetLocked) return
+  isMobileSheetLocked = false
+
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = previousBodyOverflow ?? ''
+  }
+  previousBodyOverflow = null
+
+  const targetToFocus = mobileMoreBtnRef.value ?? previousActiveElement
+  previousActiveElement = null
+
+  if (restoreFocus && targetToFocus && typeof targetToFocus.focus === 'function') {
+    nextTick(() => {
+      targetToFocus.focus()
+    })
+  }
+}
+
+function handleViewportChange() {
+  if (showMoreMenu.value) {
+    closeMoreMenu(false)
+  }
+  if (isMobileSheetLocked) {
+    releaseMobileSheetLock(false)
+  }
+}
 
 function updateOnlineStatus() {
   isOnline.value = navigator.onLine
@@ -27,21 +96,80 @@ function updateOnlineStatus() {
 function handleDocumentClick(event: MouseEvent) {
   if (!showMoreMenu.value) return
   const target = event.target as Node | null
+  if (isMobileSheetLocked && mobileSheetRef.value && target && mobileSheetRef.value.contains(target)) {
+    return
+  }
   if (moreMenuRef.value && target && !moreMenuRef.value.contains(target)) {
-    showMoreMenu.value = false
+    closeMoreMenu(true)
   }
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && showMoreMenu.value) {
-    showMoreMenu.value = false
+  if (!showMoreMenu.value) return
+
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeMoreMenu(true)
+    return
+  }
+
+  if (event.key === 'Tab' && isMobileSheetLocked && mobileSheetRef.value) {
+    const focusable = getFocusableElements(mobileSheetRef.value)
+    if (focusable.length === 0) {
+      event.preventDefault()
+      mobileSheetRef.value.focus()
+      return
+    }
+
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    const active = document.activeElement as HTMLElement | null
+
+    if (event.shiftKey) {
+      if (!active || active === first || !mobileSheetRef.value.contains(active)) {
+        event.preventDefault()
+        last.focus()
+      }
+    } else if (!active || active === last || !mobileSheetRef.value.contains(active)) {
+      event.preventDefault()
+      first.focus()
+    }
   }
 }
+
+watch(showMoreMenu, async (isOpen) => {
+  if (isOpen) {
+    if (!isMobileViewport()) return
+
+    previousActiveElement =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    isMobileSheetLocked = true
+    restoreFocusOnClose = true
+
+    await nextTick()
+    if (!showMoreMenu.value || !isMobileSheetLocked) return
+
+    const sheet = mobileSheetRef.value
+    if (!sheet) return
+    const focusable = getFocusableElements(sheet)
+    if (focusable.length > 0) {
+      focusable[0].focus()
+    } else {
+      sheet.focus()
+    }
+  } else {
+    const shouldRestore = restoreFocusOnClose
+    restoreFocusOnClose = true
+    releaseMobileSheetLock(shouldRestore)
+  }
+})
 
 watch(
   () => route.fullPath,
   () => {
-    showMoreMenu.value = false
+    closeMoreMenu(false)
   }
 )
 
@@ -50,6 +178,10 @@ onMounted(() => {
   window.addEventListener('offline', updateOnlineStatus)
   document.addEventListener('click', handleDocumentClick)
   document.addEventListener('keydown', handleKeydown)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mobileMediaQuery = window.matchMedia('(max-width: 767px)')
+    mobileMediaQuery.addEventListener?.('change', handleViewportChange)
+  }
   expensesStore.refreshOfflineQueueCount()
 })
 
@@ -58,10 +190,12 @@ onUnmounted(() => {
   window.removeEventListener('offline', updateOnlineStatus)
   document.removeEventListener('click', handleDocumentClick)
   document.removeEventListener('keydown', handleKeydown)
+  mobileMediaQuery?.removeEventListener?.('change', handleViewportChange)
+  releaseMobileSheetLock(false)
 })
 
 async function logout() {
-  showMoreMenu.value = false
+  closeMoreMenu(false)
   await authStore.logout()
   await router.push('/login')
 }
@@ -190,9 +324,10 @@ async function handleSync() {
         <!-- Mobile quick menu toggle -->
         <div v-if="authStore.isAuthenticated" class="mobile-more-wrapper">
           <button
+            ref="mobileMoreBtnRef"
             type="button"
             class="mobile-more-btn"
-            @click.stop="showMoreMenu = !showMoreMenu"
+            @click.stop="toggleMoreMenu"
             :aria-expanded="showMoreMenu"
             aria-haspopup="dialog"
             aria-label="เมนูทั้งหมด"
@@ -201,12 +336,14 @@ async function handleSync() {
           </button>
 
           <Transition name="sheet-slide">
-            <div v-if="showMoreMenu" class="mobile-dropdown-sheet" @click="showMoreMenu = false">
+            <div v-if="showMoreMenu" class="mobile-dropdown-sheet" @click="closeMoreMenu(true)">
               <div
+                ref="mobileSheetRef"
                 class="mobile-sheet-content sheet-panel"
                 role="dialog"
                 aria-modal="true"
                 aria-label="เมนูเพิ่มเติม"
+                tabindex="-1"
                 @click.stop
               >
                 <div class="sheet-handle" aria-hidden="true"></div>
@@ -220,30 +357,30 @@ async function handleSync() {
                   <button
                     type="button"
                     class="sheet-close-btn"
-                    @click="showMoreMenu = false"
+                    @click="closeMoreMenu(true)"
                     aria-label="ปิดเมนู"
                   >
                     <i class="pi pi-times" aria-hidden="true"></i>
                   </button>
                 </div>
                 <div class="sheet-links">
-                  <router-link to="/budget" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                  <router-link to="/budget" active-class="is-active" class="sheet-link" @click="closeMoreMenu(false)">
                     <i class="pi pi-wallet" aria-hidden="true"></i>
                     <span>ตั้งค่างบประมาณรายวัน</span>
                   </router-link>
-                  <router-link to="/monthly-budget" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                  <router-link to="/monthly-budget" active-class="is-active" class="sheet-link" @click="closeMoreMenu(false)">
                     <i class="pi pi-calendar" aria-hidden="true"></i>
                     <span>งบประมาณรายเดือน</span>
                   </router-link>
-                  <router-link to="/manage-menus" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                  <router-link to="/manage-menus" active-class="is-active" class="sheet-link" @click="closeMoreMenu(false)">
                     <i class="pi pi-list" aria-hidden="true"></i>
                     <span>จัดการร้านและเมนูอาหาร</span>
                   </router-link>
-                  <router-link to="/orders" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                  <router-link to="/orders" active-class="is-active" class="sheet-link" @click="closeMoreMenu(false)">
                     <i class="pi pi-shopping-bag" aria-hidden="true"></i>
                     <span>รายการสั่งซื้อออนไลน์</span>
                   </router-link>
-                  <router-link to="/profile" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
+                  <router-link to="/profile" active-class="is-active" class="sheet-link" @click="closeMoreMenu(false)">
                     <i class="pi pi-id-card" aria-hidden="true"></i>
                     <span>โปรไฟล์และข้อมูลส่วนตัว</span>
                   </router-link>

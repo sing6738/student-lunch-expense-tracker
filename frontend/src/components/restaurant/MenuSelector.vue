@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { useField } from 'vee-validate'
+import { computed, ref, watch } from 'vue'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import type { Menu } from '@/types/restaurant'
 import Select from 'primevue/select'
@@ -10,10 +9,12 @@ interface Props {
   modelValue: number | null
   restaurantId: number | null
   disabled?: boolean
+  errorMessage?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
   disabled: false,
+  errorMessage: undefined,
 })
 
 const emit = defineEmits<{
@@ -22,7 +23,15 @@ const emit = defineEmits<{
 }>()
 
 const restaurantsStore = useRestaurantsStore()
-const { value: field, errorMessage } = useField<number | null>('menu_id')
+
+const selectedMenuId = computed<number | null>({
+  get: () => props.modelValue,
+  set: (value) => {
+    const normalized = value ?? null
+    emit('update:modelValue', normalized)
+    emit('change', normalized)
+  },
+})
 
 const menus = ref<Menu[]>([])
 const loading = ref(false)
@@ -59,22 +68,12 @@ watch(
   },
   { immediate: true }
 )
-
-function handleSelect(menuId: number | null): void {
-  emit('update:modelValue', menuId)
-  emit('change', menuId)
-}
-
-function clearSelection(): void {
-  emit('update:modelValue', null)
-  emit('change', null)
-}
 </script>
 
 <template>
   <div class="menu-selector">
     <Select
-      v-model="field"
+      v-model="selectedMenuId"
       :options="menus"
       optionLabel="name"
       optionValue="id"
@@ -87,8 +86,6 @@ function clearSelection(): void {
       :loading="loading"
       aria-label="เลือกเมนูอาหาร"
       class="selector-control"
-      @change="handleSelect($event.value)"
-      @clear="clearSelection"
     >
       <template #option="{ option }">
         <div class="menu-option">
@@ -97,7 +94,7 @@ function clearSelection(): void {
         </div>
       </template>
     </Select>
-    <small v-if="errorMessage" class="form-error">{{ errorMessage }}</small>
+    <small v-if="props.errorMessage" class="form-error">{{ props.errorMessage }}</small>
     <small v-else-if="!props.restaurantId" class="form-hint">กรุณาเลือกร้านอาหารก่อน</small>
   </div>
 </template>

@@ -1868,4 +1868,12 @@ function toggleExcludeRecent() {
   font-weight: 700;
   color: var(--primary-color);
 }
+
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .preset-btn,
+  .rf-chip,
+  .fix-btn {
+    min-height: 44px;
+  }
+}
 </style>

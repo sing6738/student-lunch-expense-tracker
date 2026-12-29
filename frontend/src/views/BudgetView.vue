@@ -65,7 +65,9 @@ onMounted(() => {
       <div v-if="budgetStore.summary" class="stats-row stagger-enter" style="--stagger: 1">
         <div class="stat-pill">
           <span class="stat-label">ตั้งงบไว้</span>
-          <strong class="stat-val tabular-nums">{{ formatTHB(animatedDailyBudget) }}</strong>
+          <strong class="stat-val tabular-nums">
+            {{ (budgetStore.summary.daily_budget ?? 0) > 0 ? formatTHB(animatedDailyBudget) : '—' }}
+          </strong>
         </div>
         <div class="stat-pill">
           <span class="stat-label">ใช้ไปวันนี้</span>
@@ -83,7 +85,7 @@ onMounted(() => {
                 : ''
             "
           >
-            {{ formatTHB(animatedRemainingToday) }}
+            {{ (budgetStore.summary.daily_budget ?? 0) > 0 ? formatTHB(animatedRemainingToday) : '—' }}
           </strong>
         </div>
       </div>

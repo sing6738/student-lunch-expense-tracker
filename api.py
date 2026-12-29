@@ -1,10 +1,10 @@
 from collections import defaultdict, deque
+from decimal import Decimal
 from functools import wraps
 import calendar
 import csv
 import datetime
 import io
-import math
 import re
 import secrets
 import threading
@@ -28,11 +28,15 @@ from models import (
     TelegramLink,
     TelegramLinkCode,
     LEGACY_TO_CANONICAL_CATEGORY,
+    MAX_MONEY_VALUE,
     SYSTEM_RESTAURANT_NAMES,
+    ZERO_MONEY,
     bangkok_today,
     utc_now,
     normalize_category,
     category_filter_values,
+    to_decimal,
+    to_money_float,
 )
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
@@ -166,7 +170,7 @@ def _parse_text(value, field_label, max_len, *, required=False):
     return cleaned, None
 
 
-def _parse_float(value, field_label, *, allow_zero=True, allow_none=False):
+def _parse_money(value, field_label, *, allow_zero=True, allow_none=False):
     if value is None or value == '':
         if allow_none:
             return None, None
@@ -174,18 +178,21 @@ def _parse_float(value, field_label, *, allow_zero=True, allow_none=False):
     if isinstance(value, bool):
         return None, f"{field_label}ต้องเป็นตัวเลขที่ถูกต้อง"
     try:
-        parsed = float(value)
+        parsed = to_decimal(value)
     except (TypeError, ValueError):
         return None, f"{field_label}ต้องเป็นตัวเลขที่ถูกต้อง"
-    if not math.isfinite(parsed):
-        return None, f"{field_label}ต้องเป็นตัวเลขที่ถูกต้อง"
     if allow_zero:
-        if parsed < 0:
+        if parsed < ZERO_MONEY:
             return None, f"{field_label}ต้องไม่ติดลบ"
     else:
-        if parsed <= 0:
+        if parsed <= ZERO_MONEY:
             return None, f"{field_label}ต้องมากกว่า 0"
+    if abs(parsed) > MAX_MONEY_VALUE:
+        return None, f"{field_label}มีค่าเกินขีดจำกัด"
     return parsed, None
+
+
+_parse_float = _parse_money
 
 
 def _parse_date(value, field_label="วันที่"):
@@ -275,7 +282,7 @@ def _get_or_create_online_menu() -> Menu:
         db.session.flush()
     menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name=online_name).first()
     if not menu:
-        menu = Menu(restaurant_id=restaurant.id, menu_name=online_name, price=0)
+        menu = Menu(restaurant_id=restaurant.id, menu_name=online_name, price=ZERO_MONEY)
         db.session.add(menu)
         db.session.flush()
     return menu
@@ -283,11 +290,11 @@ def _get_or_create_online_menu() -> Menu:
 
 def _sync_order_expense(order: OnlineOrder) -> None:
     """Keep linked Expense in sync with OnlineOrder total and cancellation status."""
-    total_amount = float(order.price or 0) + float(order.shipping_cost or 0)
+    total_amount = to_decimal(order.price) + to_decimal(order.shipping_cost)
     status = _normalize_order_status(order.status)
     note_text = f"[{order.platform}] {order.store_name}: {order.item_name}"[:200]
 
-    if status == 'cancelled' or total_amount <= 0:
+    if status == 'cancelled' or total_amount <= ZERO_MONEY:
         if order.expense_id:
             linked = db.session.get(Expense, order.expense_id)
             order.expense_id = None
@@ -323,7 +330,7 @@ def _serialize_expense(e):
         "id": e.id,
         "restaurant_id": e.menu.restaurant_id if e.menu else None,
         "menu_id": e.menu_id,
-        "amount": e.price,
+        "amount": to_money_float(e.price),
         "category": normalize_category(e.category),
         "raw_category": e.category,
         "date": e.expense_date.isoformat(),
@@ -381,7 +388,7 @@ def _validate_expense_payload(edata, *, partial=False):
         fields['menu_id'] = menu_id
 
     if not partial or 'amount' in edata:
-        amount, err = _parse_float(edata.get('amount'), "จำนวนเงิน", allow_zero=False)
+        amount, err = _parse_money(edata.get('amount'), "จำนวนเงิน", allow_zero=False)
         if err:
             return None, err
         fields['price'] = amount
@@ -470,7 +477,7 @@ def login():
                 "user": {
                     "id": user.id,
                     "username": user.username,
-                    "daily_budget": user.daily_budget
+                    "daily_budget": to_money_float(user.daily_budget)
                 }
             }
         })
@@ -486,7 +493,7 @@ def get_me(current_user):
         "data": {
             "id": current_user.id,
             "username": current_user.username,
-            "daily_budget": current_user.daily_budget
+            "daily_budget": to_money_float(current_user.daily_budget)
         }
     })
 
@@ -678,7 +685,16 @@ def get_menus(current_user, id):
     menus = sorted(restaurant.menus, key=lambda m: m.menu_name)
     return jsonify({
         "success": True,
-        "data": [{"id": m.id, "restaurant_id": m.restaurant_id, "name": m.menu_name, "price": m.price, "is_active": True} for m in menus]
+        "data": [
+            {
+                "id": m.id,
+                "restaurant_id": m.restaurant_id,
+                "name": m.menu_name,
+                "price": to_money_float(m.price),
+                "is_active": True,
+            }
+            for m in menus
+        ]
     })
 
 
@@ -700,7 +716,7 @@ def create_menu(current_user, id):
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
-    price, err = _parse_float(data.get('price'), "ราคา", allow_zero=True)
+    price, err = _parse_money(data.get('price'), "ราคา", allow_zero=True)
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
@@ -717,7 +733,13 @@ def create_menu(current_user, id):
         _invalidate_menu_cache()
         return jsonify({
             "success": True,
-            "data": {"id": menu.id, "restaurant_id": menu.restaurant_id, "name": menu.menu_name, "price": menu.price, "is_active": True}
+            "data": {
+                "id": menu.id,
+                "restaurant_id": menu.restaurant_id,
+                "name": menu.menu_name,
+                "price": to_money_float(menu.price),
+                "is_active": True,
+            }
         }), 201
     except IntegrityError:
         db.session.rollback()
@@ -740,7 +762,7 @@ def get_menu(current_user, id):
             "id": m.id,
             "restaurant_id": m.restaurant_id,
             "name": m.menu_name,
-            "price": m.price,
+            "price": to_money_float(m.price),
             "is_active": True,
             "restaurant": {"id": m.restaurant.id, "name": m.restaurant.name} if m.restaurant else None
         }
@@ -775,7 +797,7 @@ def update_menu(current_user, id):
         m.menu_name = name
 
     if 'price' in data:
-        price, err = _parse_float(data['price'], "ราคา", allow_zero=True)
+        price, err = _parse_money(data['price'], "ราคา", allow_zero=True)
         if err:
             return _error("VALIDATION_ERROR", err, 400)
         m.price = price
@@ -785,7 +807,13 @@ def update_menu(current_user, id):
         _invalidate_menu_cache()
         return jsonify({
             "success": True,
-            "data": {"id": m.id, "restaurant_id": m.restaurant_id, "name": m.menu_name, "price": m.price, "is_active": True}
+            "data": {
+                "id": m.id,
+                "restaurant_id": m.restaurant_id,
+                "name": m.menu_name,
+                "price": to_money_float(m.price),
+                "is_active": True,
+            }
         })
     except IntegrityError:
         db.session.rollback()
@@ -954,7 +982,7 @@ def export_expenses(current_user):
             _sanitize_csv_cell(category_label),
             _sanitize_csv_cell(restaurant_name),
             _sanitize_csv_cell(menu_name),
-            e.price,
+            f"{to_decimal(e.price):.2f}",
             _sanitize_csv_cell(e.note),
         ])
 
@@ -1007,20 +1035,27 @@ def create_expenses_batch(current_user):
 @token_required
 def get_budget(current_user):
     today = bangkok_today()
-    spent_today = db.session.query(db.func.sum(Expense.price)).filter(
-        Expense.user_id == current_user.id,
-        Expense.expense_date == today
-    ).scalar() or 0.0
+    spent_today = to_decimal(
+        db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == current_user.id,
+            Expense.expense_date == today
+        ).scalar()
+    )
 
-    daily_budget = current_user.daily_budget or 0.0
+    daily_budget = to_decimal(current_user.daily_budget)
+    remaining_today = daily_budget - spent_today
 
     return jsonify({
         "success": True,
         "data": {
-            "daily_budget": current_user.daily_budget,
-            "spent_today": float(spent_today),
-            "remaining_today": float(daily_budget - spent_today),
-            "is_over_budget": bool(current_user.daily_budget and current_user.daily_budget > 0 and float(spent_today) > float(current_user.daily_budget))
+            "daily_budget": to_money_float(current_user.daily_budget),
+            "spent_today": to_money_float(spent_today),
+            "remaining_today": to_money_float(remaining_today),
+            "is_over_budget": bool(
+                current_user.daily_budget is not None
+                and daily_budget > ZERO_MONEY
+                and spent_today > daily_budget
+            )
         }
     })
 
@@ -1035,7 +1070,7 @@ def update_budget(current_user):
     if 'daily_budget' not in data:
         return _error("VALIDATION_ERROR", "ข้อมูลไม่ถูกต้อง", 400)
 
-    daily_budget, err = _parse_float(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True, allow_none=True)
+    daily_budget, err = _parse_money(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True, allow_none=True)
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
@@ -1056,24 +1091,28 @@ def get_analytics_summary(current_user):
     today = bangkok_today()
     this_month = today.replace(day=1)
 
-    spent_today = db.session.query(db.func.sum(Expense.price)).filter(
-        Expense.user_id == current_user.id,
-        Expense.expense_date == today
-    ).scalar() or 0.0
+    spent_today = to_decimal(
+        db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == current_user.id,
+            Expense.expense_date == today
+        ).scalar()
+    )
 
-    spent_month = db.session.query(db.func.sum(Expense.price)).filter(
-        Expense.user_id == current_user.id,
-        Expense.expense_date >= this_month,
-        Expense.expense_date <= today
-    ).scalar() or 0.0
+    spent_month = to_decimal(
+        db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == current_user.id,
+            Expense.expense_date >= this_month,
+            Expense.expense_date <= today
+        ).scalar()
+    )
 
     expense_count = Expense.query.filter_by(user_id=current_user.id).count()
 
     return jsonify({
         "success": True,
         "data": {
-            "spent_today": float(spent_today),
-            "spent_month": float(spent_month),
+            "spent_today": to_money_float(spent_today),
+            "spent_month": to_money_float(spent_month),
             "total_expenses": expense_count
         }
     })
@@ -1095,7 +1134,7 @@ def get_analytics_trend(current_user):
         Expense.expense_date <= end_date,
     ).group_by(Expense.expense_date).all()
 
-    expense_dict = {str(d): float(t) for d, t in expenses}
+    expense_dict = {str(d): to_money_float(to_decimal(t)) for d, t in expenses}
     num_days = (end_date - start_date).days + 1
     dates = [(start_date + datetime.timedelta(days=i)).isoformat() for i in range(num_days)]
     data = [expense_dict.get(d, 0.0) for d in dates]
@@ -1126,13 +1165,13 @@ def get_analytics_categories(current_user):
     ).group_by(Expense.category).all()
 
     # Merge legacy Thai & canonical English categories into canonical buckets
-    aggregated: dict[str, float] = {}
+    aggregated: dict[str, Decimal] = {}
     for cat, total in rows:
         key = normalize_category(cat)
-        aggregated[key] = aggregated.get(key, 0.0) + float(total or 0.0)
+        aggregated[key] = aggregated.get(key, ZERO_MONEY) + to_decimal(total)
 
     result = [
-        {"category": k, "amount": v}
+        {"category": k, "amount": to_money_float(v)}
         for k, v in sorted(aggregated.items(), key=lambda item: item[1], reverse=True)
     ]
 
@@ -1160,7 +1199,7 @@ def get_analytics_calendar(current_user):
 
     return jsonify({
         "success": True,
-        "data": [{"date": str(d), "amount": float(t)} for d, t in expenses]
+        "data": [{"date": str(d), "amount": to_money_float(to_decimal(t))} for d, t in expenses]
     })
 
 
@@ -1223,35 +1262,42 @@ def get_analytics_insights(current_user):
     prev_month_end = cur_month_start - datetime.timedelta(days=1)
     prev_month_start = prev_month_end.replace(day=1)
 
-    current_month_total = db.session.query(db.func.sum(Expense.price)).filter(
-        Expense.user_id == current_user.id,
-        Expense.expense_date >= cur_month_start,
-        Expense.expense_date <= cur_month_end,
-    ).scalar() or 0.0
+    current_month_total = to_decimal(
+        db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == current_user.id,
+            Expense.expense_date >= cur_month_start,
+            Expense.expense_date <= cur_month_end,
+        ).scalar()
+    )
 
-    previous_month_total = db.session.query(db.func.sum(Expense.price)).filter(
-        Expense.user_id == current_user.id,
-        Expense.expense_date >= prev_month_start,
-        Expense.expense_date <= prev_month_end,
-    ).scalar() or 0.0
+    previous_month_total = to_decimal(
+        db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == current_user.id,
+            Expense.expense_date >= prev_month_start,
+            Expense.expense_date <= prev_month_end,
+        ).scalar()
+    )
 
     mom_change_percent = None
-    if previous_month_total > 0:
-        mom_change_percent = round(((float(current_month_total) - float(previous_month_total)) / float(previous_month_total)) * 100, 1)
+    if previous_month_total > ZERO_MONEY:
+        mom_change_percent = round(
+            float(((current_month_total - previous_month_total) / previous_month_total) * Decimal("100")),
+            1,
+        )
 
     return jsonify({
         "success": True,
         "data": {
             "top_menus": [
-                {"name": name, "restaurant": r_name, "count": int(cnt), "total": float(tot or 0)}
+                {"name": name, "restaurant": r_name, "count": int(cnt), "total": to_money_float(to_decimal(tot))}
                 for name, r_name, cnt, tot in top_menus_rows
             ],
             "top_restaurants": [
-                {"id": rid, "name": r_name, "count": int(cnt), "total": float(tot or 0)}
+                {"id": rid, "name": r_name, "count": int(cnt), "total": to_money_float(to_decimal(tot))}
                 for rid, r_name, cnt, tot in top_restaurants_rows
             ],
-            "current_month_total": float(current_month_total),
-            "previous_month_total": float(previous_month_total),
+            "current_month_total": to_money_float(current_month_total),
+            "previous_month_total": to_money_float(previous_month_total),
             "mom_change_percent": mom_change_percent,
         }
     })
@@ -1275,8 +1321,8 @@ def get_orders(current_user):
             "platform": o.platform,
             "store_name": o.store_name,
             "item_name": o.item_name,
-            "price": o.price,
-            "shipping_cost": o.shipping_cost,
+            "price": to_money_float(o.price),
+            "shipping_cost": to_money_float(o.shipping_cost),
             "status": o.status,
             "order_date": o.order_date.isoformat(),
             "date": o.order_date.isoformat(),
@@ -1310,13 +1356,16 @@ def create_order(current_user):
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
-    price, err = _parse_float(data.get('price'), "ราคา", allow_zero=True)
+    price, err = _parse_money(data.get('price'), "ราคา", allow_zero=True)
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
-    shipping_cost, err = _parse_float(data.get('shipping_cost', 0), "ค่าส่ง", allow_zero=True)
+    shipping_cost, err = _parse_money(data.get('shipping_cost', 0), "ค่าส่ง", allow_zero=True)
     if err:
         return _error("VALIDATION_ERROR", err, 400)
+
+    if to_decimal(price) + to_decimal(shipping_cost) > MAX_MONEY_VALUE:
+        return _error("VALIDATION_ERROR", "ยอดรวมราคาสินค้าและค่าส่งต้องไม่เกิน 9,999,999,999.99 บาท", 400)
 
     status, err = _parse_order_status(data.get('status'), allow_empty=True)
     if err:
@@ -1396,19 +1445,29 @@ def update_order(current_user, id):
         if err:
             return _error("VALIDATION_ERROR", err, 400)
         o.item_name = item_name
+    new_price = o.price
+    new_shipping_cost = o.shipping_cost
     if 'price' in data:
-        price, err = _parse_float(data['price'], "ราคา", allow_zero=True)
+        price, err = _parse_money(data['price'], "ราคา", allow_zero=True)
         if err:
+            db.session.rollback()
             return _error("VALIDATION_ERROR", err, 400)
-        o.price = price
+        new_price = price
     if 'shipping_cost' in data:
-        shipping_cost, err = _parse_float(data['shipping_cost'], "ค่าส่ง", allow_zero=True)
+        shipping_cost, err = _parse_money(data['shipping_cost'], "ค่าส่ง", allow_zero=True)
         if err:
+            db.session.rollback()
             return _error("VALIDATION_ERROR", err, 400)
-        o.shipping_cost = shipping_cost
+        new_shipping_cost = shipping_cost
+    if to_decimal(new_price) + to_decimal(new_shipping_cost) > MAX_MONEY_VALUE:
+        db.session.rollback()
+        return _error("VALIDATION_ERROR", "ยอดรวมราคาสินค้าและค่าส่งต้องไม่เกิน 9,999,999,999.99 บาท", 400)
+    o.price = new_price
+    o.shipping_cost = new_shipping_cost
     if 'status' in data:
         status, err = _parse_order_status(data['status'], allow_empty=False)
         if err:
+            db.session.rollback()
             return _error("VALIDATION_ERROR", err, 400)
         o.status = status
     if 'date' in data or 'order_date' in data:
@@ -1419,16 +1478,19 @@ def update_order(current_user, id):
         )
         order_date, err = _parse_date(raw_date, "วันที่สั่งซื้อ")
         if err:
+            db.session.rollback()
             return _error("VALIDATION_ERROR", err, 400)
         o.order_date = order_date
     if 'tracking_number' in data:
         tracking_number, err = _parse_text(data['tracking_number'], "เลขพัสดุ", 100, required=False)
         if err:
+            db.session.rollback()
             return _error("VALIDATION_ERROR", err, 400)
         o.tracking_number = tracking_number
     if 'note' in data:
         note, err = _parse_text(data['note'], "หมายเหตุ", 200, required=False)
         if err:
+            db.session.rollback()
             return _error("VALIDATION_ERROR", err, 400)
         o.note = note
 
@@ -1484,16 +1546,16 @@ def get_monthly_budget(current_user):
             "id": mb.id,
             "year": mb.year,
             "month": mb.month,
-            "monthly_income": mb.monthly_income,
-            "fixed_internet": mb.fixed_internet,
-            "fixed_phone": mb.fixed_phone,
-            "fixed_water": mb.fixed_water,
-            "fixed_electric": mb.fixed_electric,
-            "fixed_rent": mb.fixed_rent,
-            "fixed_other": mb.fixed_other,
+            "monthly_income": to_money_float(mb.monthly_income),
+            "fixed_internet": to_money_float(mb.fixed_internet),
+            "fixed_phone": to_money_float(mb.fixed_phone),
+            "fixed_water": to_money_float(mb.fixed_water),
+            "fixed_electric": to_money_float(mb.fixed_electric),
+            "fixed_rent": to_money_float(mb.fixed_rent),
+            "fixed_other": to_money_float(mb.fixed_other),
             "fixed_other_note": mb.fixed_other_note,
-            "total_fixed": mb.total_fixed,
-            "remaining_for_variable": mb.remaining_for_variable
+            "total_fixed": to_money_float(mb.total_fixed),
+            "remaining_for_variable": to_money_float(mb.remaining_for_variable),
         }
     })
 
@@ -1525,7 +1587,7 @@ def update_monthly_budget(current_user):
     parsed_updates = {}
     for key, label in numeric_fields.items():
         if key in data:
-            val, err = _parse_float(data[key], label, allow_zero=True)
+            val, err = _parse_money(data[key], label, allow_zero=True)
             if err:
                 return _error("VALIDATION_ERROR", err, 400)
             parsed_updates[key] = val
@@ -1575,24 +1637,26 @@ def get_monthly_budget_summary(current_user):
     start_date = datetime.date(year, month, 1)
     end_date = datetime.date(year, month, last_day)
 
-    spent = db.session.query(db.func.sum(Expense.price)).filter(
-        Expense.user_id == current_user.id,
-        Expense.expense_date >= start_date,
-        Expense.expense_date <= end_date
-    ).scalar() or 0.0
+    spent = to_decimal(
+        db.session.query(db.func.sum(Expense.price)).filter(
+            Expense.user_id == current_user.id,
+            Expense.expense_date >= start_date,
+            Expense.expense_date <= end_date
+        ).scalar()
+    )
 
-    net_after_fixed = round(float(mb.monthly_income) - float(mb.total_fixed), 2)
-    remaining_balance = round(net_after_fixed - float(spent), 2)
+    net_after_fixed = to_decimal(mb.monthly_income) - mb.total_fixed
+    remaining_balance = net_after_fixed - spent
 
     return jsonify({
         "success": True,
         "data": {
-            "total_income": mb.monthly_income,
-            "total_fixed": mb.total_fixed,
-            "remaining_for_variable": mb.remaining_for_variable,
-            "net_after_fixed": net_after_fixed,
-            "total_spent_variable": float(spent),
-            "remaining_balance": remaining_balance,
+            "total_income": to_money_float(mb.monthly_income),
+            "total_fixed": to_money_float(mb.total_fixed),
+            "remaining_for_variable": to_money_float(mb.remaining_for_variable),
+            "net_after_fixed": to_money_float(net_after_fixed),
+            "total_spent_variable": to_money_float(spent),
+            "remaining_balance": to_money_float(remaining_balance),
         }
     })
 
@@ -1608,9 +1672,9 @@ def get_profile(current_user):
             "id": current_user.id,
             "username": current_user.username,
             "email": current_user.email,
-            "daily_budget": current_user.daily_budget,
+            "daily_budget": to_money_float(current_user.daily_budget),
             "wishlist_name": current_user.wishlist_name,
-            "wishlist_price": current_user.wishlist_price
+            "wishlist_price": to_money_float(current_user.wishlist_price),
         }
     })
 
@@ -1635,7 +1699,7 @@ def update_profile(current_user):
         current_user.email = email
 
     if 'daily_budget' in data:
-        daily_budget, err = _parse_float(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True, allow_none=True)
+        daily_budget, err = _parse_money(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True, allow_none=True)
         if err:
             return _error("VALIDATION_ERROR", err, 400)
         current_user.daily_budget = daily_budget
@@ -1647,7 +1711,7 @@ def update_profile(current_user):
         current_user.wishlist_name = wishlist_name
 
     if 'wishlist_price' in data:
-        wishlist_price, err = _parse_float(data['wishlist_price'], "ราคาเป้าหมาย", allow_zero=True, allow_none=True)
+        wishlist_price, err = _parse_money(data['wishlist_price'], "ราคาเป้าหมาย", allow_zero=True, allow_none=True)
         if err:
             return _error("VALIDATION_ERROR", err, 400)
         current_user.wishlist_price = wishlist_price

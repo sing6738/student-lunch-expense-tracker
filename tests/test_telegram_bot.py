@@ -201,6 +201,19 @@ class TelegramBotTestCase(unittest.TestCase):
             self.assertEqual(exp.note, long_note[:200])
             self.assertEqual(exp.price, 65.0)
 
+    def test_rejects_amount_exceeding_max_money_value(self):
+        with self.app.app_context():
+            db.session.add(TelegramLink(user_id=self.user_id, chat_id=4004))
+            db.session.commit()
+
+        for raw_amount in ("10000000000", "9" * 30):
+            replies = self._send(f"ข้าวผัด {raw_amount}", chat_id=4004)
+            self.assertEqual(len(replies), 1)
+            self.assertIn("9,999,999,999.99 บาท", replies[0][1])
+
+        with self.app.app_context():
+            self.assertEqual(Expense.query.filter_by(user_id=self.user_id).count(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
