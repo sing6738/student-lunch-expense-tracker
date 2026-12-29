@@ -32,11 +32,11 @@ const statusColor = computed(() => {
     <div class="budget-header">
       <div class="title-wrap">
         <span class="title">งบประมาณวันนี้</span>
-        <span v-if="hasBudget" class="pct-badge" :class="{ 'pct-over': isOverBudget }">
+        <span v-if="hasBudget" class="pct-badge tabular-nums" :class="{ 'pct-over': isOverBudget }">
           {{ percentage }}%
         </span>
       </div>
-      <span class="spent">
+      <span class="spent tabular-nums">
         <strong>{{ formatTHB(spentToday) }}</strong>
         <span v-if="hasBudget"> / {{ formatTHB(dailyBudget) }}</span>
       </span>
@@ -46,6 +46,7 @@ const statusColor = computed(() => {
       :value="percentage"
       :showValue="false"
       class="custom-progress"
+      :aria-label="hasBudget ? `ใช้งบประมาณวันนี้ไปแล้ว ${percentage}%` : 'ยังไม่ได้ตั้งงบรายวัน'"
       :style="{ '--progress-color': statusColor }"
       :pt="{
         value: {
@@ -57,15 +58,15 @@ const statusColor = computed(() => {
       }"
     />
 
-    <div class="budget-footer">
+    <div class="budget-footer tabular-nums">
       <span v-if="!hasBudget" class="no-budget">
-        <i class="pi pi-info-circle"></i> ยังไม่ได้ตั้งงบรายวัน
+        <i class="pi pi-info-circle" aria-hidden="true"></i> ยังไม่ได้ตั้งงบรายวัน
       </span>
       <span v-else-if="isOverBudget" class="over-budget">
-        <i class="pi pi-exclamation-triangle"></i> เกินงบไป {{ formatTHB(spentToday - dailyBudget) }}
+        <i class="pi pi-exclamation-triangle" aria-hidden="true"></i> เกินงบไป {{ formatTHB(spentToday - dailyBudget) }}
       </span>
       <span v-else class="remaining">
-        <i class="pi pi-check-circle"></i> คงเหลือ {{ formatTHB(remaining) }}
+        <i class="pi pi-check-circle" aria-hidden="true"></i> คงเหลือ {{ formatTHB(remaining) }}
       </span>
     </div>
   </div>

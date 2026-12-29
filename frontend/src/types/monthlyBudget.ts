@@ -18,6 +18,7 @@ export interface MonthlyBudgetSummary {
   total_income: number;
   total_fixed: number;
   remaining_for_variable: number;
+  net_after_fixed?: number;
   total_spent_variable: number;
   remaining_balance: number;
 }

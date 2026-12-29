@@ -3,6 +3,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
+import { inferCategoryFromName } from '@/utils/constants'
 import type { Menu, Restaurant } from '@/types/restaurant'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -13,6 +15,8 @@ import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import { useConfirm } from 'primevue/useconfirm'
+
+const SYSTEM_RESTAURANT_NAMES = new Set(['สั่งของออนไลน์', 'Telegram Bot'])
 
 const router = useRouter()
 const restaurantsStore = useRestaurantsStore()
@@ -29,6 +33,8 @@ const loadError = ref<string | null>(null)
 const showRestaurantDialog = ref(false)
 const editingRestaurant = ref<Restaurant | null>(null)
 const restaurantName = ref('')
+const restaurantError = ref('')
+const restaurantShakeKey = ref(0)
 const savingRestaurant = ref(false)
 
 // Menu modal state
@@ -36,15 +42,23 @@ const showMenuDialog = ref(false)
 const menuRestaurantId = ref<number | null>(null)
 const editingMenu = ref<Menu | null>(null)
 const menuName = ref('')
-const menuPrice = ref<number>(0)
+const menuPrice = ref<number | null>(null)
+const menuNameError = ref('')
+const menuPriceError = ref('')
+const menuShakeKey = ref(0)
 const savingMenu = ref(false)
+
+const visibleRestaurants = computed(() =>
+  restaurantsStore.restaurants.filter((r) => !SYSTEM_RESTAURANT_NAMES.has(r.name))
+)
 
 async function loadAllMenus() {
   loadingMenus.value = true
   loadError.value = null
   try {
     const restaurants = await restaurantsStore.fetchRestaurants()
-    await Promise.all(restaurants.map((r) => restaurantsStore.fetchMenus(r.id, true)))
+    const userRestaurants = restaurants.filter((r) => !SYSTEM_RESTAURANT_NAMES.has(r.name))
+    await Promise.all(userRestaurants.map((r) => restaurantsStore.fetchMenus(r.id, true)))
   } catch (err: any) {
     loadError.value = err?.response?.data?.error?.message || 'ไม่สามารถโหลดข้อมูลร้านอาหารและเมนูได้'
   } finally {
@@ -58,7 +72,7 @@ onMounted(() => {
 
 const filteredRestaurants = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  return restaurantsStore.restaurants
+  return visibleRestaurants.value
     .filter((r) => selectedRestaurantId.value === 'all' || r.id === selectedRestaurantId.value)
     .map((r) => {
       const menus = restaurantsStore.menusByRestaurant[r.id] || []
@@ -76,11 +90,13 @@ const filteredRestaurants = computed(() => {
 })
 
 const totalMenuCount = computed(() => {
-  return Object.values(restaurantsStore.menusByRestaurant).reduce(
-    (sum, list) => sum + list.filter((m) => m.is_active).length,
-    0
-  )
+  return visibleRestaurants.value.reduce((sum, r) => {
+    const list = restaurantsStore.menusByRestaurant[r.id] || []
+    return sum + list.filter((m) => m.is_active).length
+  }, 0)
 })
+
+const animatedTotalMenus = useAnimatedNumber(totalMenuCount)
 
 function quickAddExpense(restaurantId: number, menu: Menu) {
   router.push({
@@ -88,7 +104,8 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
     query: {
       restaurant_id: restaurantId,
       menu_id: menu.id,
-      price: menu.price
+      price: menu.price,
+      category: inferCategoryFromName(menu.name),
     }
   })
 }
@@ -96,21 +113,35 @@ function quickAddExpense(restaurantId: number, menu: Menu) {
 function openAddRestaurant() {
   editingRestaurant.value = null
   restaurantName.value = ''
+  restaurantError.value = ''
   showRestaurantDialog.value = true
 }
 
 function openEditRestaurant(r: Restaurant) {
   editingRestaurant.value = r
   restaurantName.value = r.name
+  restaurantError.value = ''
   showRestaurantDialog.value = true
 }
 
 async function saveRestaurant() {
+  if (savingRestaurant.value) return
   const name = restaurantName.value.trim()
+  restaurantError.value = ''
+
   if (!name) {
+    restaurantError.value = 'กรุณาระบุชื่อร้านอาหาร'
+    restaurantShakeKey.value += 1
     toast.add({ severity: 'warn', summary: 'กรุณาระบุชื่อร้าน', life: 2500 })
     return
   }
+  if (name.length > 100) {
+    restaurantError.value = 'ชื่อร้านอาหารต้องไม่เกิน 100 ตัวอักษร'
+    restaurantShakeKey.value += 1
+    toast.add({ severity: 'warn', summary: 'ชื่อร้านยาวเกินไป', detail: 'สูงสุด 100 ตัวอักษร', life: 2500 })
+    return
+  }
+
   savingRestaurant.value = true
   try {
     if (editingRestaurant.value) {
@@ -162,7 +193,9 @@ function openAddMenu(restaurantId: number) {
   menuRestaurantId.value = restaurantId
   editingMenu.value = null
   menuName.value = ''
-  menuPrice.value = 0
+  menuPrice.value = null
+  menuNameError.value = ''
+  menuPriceError.value = ''
   showMenuDialog.value = true
 }
 
@@ -171,28 +204,57 @@ function openEditMenu(restaurantId: number, menu: Menu) {
   editingMenu.value = menu
   menuName.value = menu.name
   menuPrice.value = menu.price
+  menuNameError.value = ''
+  menuPriceError.value = ''
   showMenuDialog.value = true
 }
 
 async function saveMenu() {
-  if (!menuRestaurantId.value) return
+  if (savingMenu.value || !menuRestaurantId.value) return
   const name = menuName.value.trim()
+  const rawPrice = menuPrice.value
+  const parsedPrice = rawPrice === null || rawPrice === undefined ? NaN : Number(rawPrice)
+
+  menuNameError.value = ''
+  menuPriceError.value = ''
+
+  let hasError = false
   if (!name) {
-    toast.add({ severity: 'warn', summary: 'กรุณาระบุชื่อเมนู', life: 2500 })
+    menuNameError.value = 'กรุณาระบุชื่อเมนูอาหาร'
+    hasError = true
+  } else if (name.length > 100) {
+    menuNameError.value = 'ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร'
+    hasError = true
+  }
+
+  if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    menuPriceError.value = 'กรุณาระบุราคาที่มากกว่า 0 บาท'
+    hasError = true
+  }
+
+  if (hasError) {
+    menuShakeKey.value += 1
+    toast.add({
+      severity: 'warn',
+      summary: 'กรุณาตรวจสอบข้อมูลเมนู',
+      detail: menuNameError.value || menuPriceError.value,
+      life: 3000
+    })
     return
   }
+
   savingMenu.value = true
   try {
     if (editingMenu.value) {
       await restaurantsStore.updateMenu(menuRestaurantId.value, editingMenu.value.id, {
         name,
-        price: Number(menuPrice.value || 0),
+        price: parsedPrice,
       })
       toast.add({ severity: 'success', summary: 'แก้ไขเมนูสำเร็จ', life: 2500 })
     } else {
       await restaurantsStore.createMenu(menuRestaurantId.value, {
         name,
-        price: Number(menuPrice.value || 0),
+        price: parsedPrice,
       })
       toast.add({ severity: 'success', summary: 'เพิ่มเมนูสำเร็จ', life: 2500 })
     }
@@ -236,15 +298,13 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 
 <template>
   <div class="manage-menus-page">
-    <div class="page-header-row">
+    <div class="page-header-row stagger-enter" style="--stagger: 0">
       <div class="header-left">
-        <div class="header-icon">
-          <i class="pi pi-shop"></i>
-        </div>
-        <div>
-          <h1 class="page-title">ร้านอาหารและเมนู</h1>
-          <p class="page-subtitle">จัดการร้านค้าและเมนูทั้งหมด ({{ totalMenuCount }} เมนู)</p>
-        </div>
+        <p class="editorial-eyebrow">คลังเมนูโรงอาหาร</p>
+        <h1 class="page-title">ร้านอาหารและเมนู</h1>
+        <p class="page-subtitle">
+          จัดการร้านค้าและเมนูทั้งหมด <span class="tabular-nums">{{ animatedTotalMenus }}</span> เมนู
+        </p>
       </div>
 
       <div class="header-actions">
@@ -263,32 +323,35 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
     </div>
 
     <!-- Search & Restaurant Filter -->
-    <div class="app-card filter-bar">
+    <div class="app-card filter-bar stagger-enter" style="--stagger: 1">
       <div class="search-wrap">
-        <i class="pi pi-search search-icon"></i>
+        <i class="pi pi-search search-icon" aria-hidden="true"></i>
         <InputText
           v-model="searchQuery"
           placeholder="ค้นหาชื่อเมนู หรือชื่อร้าน..."
+          aria-label="ค้นหาชื่อเมนูหรือชื่อร้าน"
           class="search-input"
           fluid
         />
       </div>
 
-      <div class="restaurant-chips">
+      <div class="restaurant-chips" role="group" aria-label="กรองตามร้านอาหาร">
         <button
           type="button"
           class="chip-btn"
           :class="{ active: selectedRestaurantId === 'all' }"
+          :aria-pressed="selectedRestaurantId === 'all'"
           @click="selectedRestaurantId = 'all'"
         >
-          ทุกร้าน ({{ restaurantsStore.restaurants.length }})
+          ทุกร้าน ({{ visibleRestaurants.length }})
         </button>
         <button
-          v-for="r in restaurantsStore.restaurants"
+          v-for="r in visibleRestaurants"
           :key="r.id"
           type="button"
           class="chip-btn"
           :class="{ active: selectedRestaurantId === r.id }"
+          :aria-pressed="selectedRestaurantId === r.id"
           @click="selectedRestaurantId = r.id"
         >
           {{ r.name }}
@@ -297,8 +360,8 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
     </div>
 
     <!-- Error State -->
-    <div v-if="loadError" class="error-banner">
-      <i class="pi pi-exclamation-triangle"></i>
+    <div v-if="loadError" class="error-banner" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
       <span class="flex-1">{{ loadError }}</span>
       <Button label="ลองใหม่" size="small" outlined @click="loadAllMenus" />
     </div>
@@ -319,7 +382,13 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
     </div>
 
     <!-- Restaurants & Menus Grid -->
-    <div v-else class="restaurants-grid">
+    <TransitionGroup
+      v-else
+      name="list-motion"
+      tag="div"
+      class="restaurants-grid stagger-enter"
+      style="--stagger: 2"
+    >
       <section
         v-for="restaurant in filteredRestaurants"
         :key="restaurant.id"
@@ -328,17 +397,35 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
         <div class="restaurant-header">
           <div class="r-title-wrap">
             <h2 class="r-name">{{ restaurant.name }}</h2>
-            <span class="menu-count">{{ restaurant.menus.length }} เมนู</span>
+            <span class="menu-count tabular-nums">{{ restaurant.menus.length }} เมนู</span>
           </div>
           <div class="r-actions">
-            <button type="button" class="icon-btn" title="เพิ่มเมนู" @click="openAddMenu(restaurant.id)">
-              <i class="pi pi-plus"></i>
+            <button
+              type="button"
+              class="icon-btn"
+              title="เพิ่มเมนู"
+              :aria-label="`เพิ่มเมนูในร้าน ${restaurant.name}`"
+              @click="openAddMenu(restaurant.id)"
+            >
+              <i class="pi pi-plus" aria-hidden="true"></i>
             </button>
-            <button type="button" class="icon-btn" title="แก้ไขชื่อร้าน" @click="openEditRestaurant(restaurant)">
-              <i class="pi pi-pencil"></i>
+            <button
+              type="button"
+              class="icon-btn"
+              title="แก้ไขชื่อร้าน"
+              :aria-label="`แก้ไขชื่อร้าน ${restaurant.name}`"
+              @click="openEditRestaurant(restaurant)"
+            >
+              <i class="pi pi-pencil" aria-hidden="true"></i>
             </button>
-            <button type="button" class="icon-btn danger" title="ลบร้าน" @click="confirmDeleteRestaurant(restaurant)">
-              <i class="pi pi-trash"></i>
+            <button
+              type="button"
+              class="icon-btn danger"
+              title="ลบร้าน"
+              :aria-label="`ลบร้าน ${restaurant.name}`"
+              @click="confirmDeleteRestaurant(restaurant)"
+            >
+              <i class="pi pi-trash" aria-hidden="true"></i>
             </button>
           </div>
         </div>
@@ -350,33 +437,46 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
           </div>
         </div>
 
-        <ul v-else class="menu-list">
+        <TransitionGroup v-else name="list-motion" tag="ul" class="menu-list">
           <li v-for="menu in restaurant.menus" :key="menu.id" class="menu-row">
             <div class="menu-info">
               <span class="menu-name">{{ menu.name }}</span>
-            </div>
-            <div class="menu-right">
               <strong class="menu-price tabular-nums">{{ formatTHB(menu.price) }}</strong>
-              <button type="button" class="icon-btn sm" title="แก้ไขเมนู" @click="openEditMenu(restaurant.id, menu)">
-                <i class="pi pi-pencil"></i>
+            </div>
+            <div class="menu-actions">
+              <button
+                type="button"
+                class="icon-btn sm"
+                title="แก้ไขเมนู"
+                :aria-label="`แก้ไขเมนู ${menu.name}`"
+                @click="openEditMenu(restaurant.id, menu)"
+              >
+                <i class="pi pi-pencil" aria-hidden="true"></i>
               </button>
-              <button type="button" class="icon-btn sm danger" title="ลบเมนู" @click="confirmDeleteMenu(restaurant.id, menu)">
-                <i class="pi pi-trash"></i>
+              <button
+                type="button"
+                class="icon-btn sm danger"
+                title="ลบเมนู"
+                :aria-label="`ลบเมนู ${menu.name}`"
+                @click="confirmDeleteMenu(restaurant.id, menu)"
+              >
+                <i class="pi pi-trash" aria-hidden="true"></i>
               </button>
               <button
                 type="button"
                 class="quick-log-btn"
                 title="บันทึกรายจ่ายเมนูนี้"
+                :aria-label="`บันทึกรายจ่ายเมนู ${menu.name}`"
                 @click="quickAddExpense(restaurant.id, menu)"
               >
-                <i class="pi pi-plus"></i>
+                <i class="pi pi-plus" aria-hidden="true"></i>
                 <span>บันทึก</span>
               </button>
             </div>
           </li>
-        </ul>
+        </TransitionGroup>
       </section>
-    </div>
+    </TransitionGroup>
 
     <!-- Restaurant Dialog -->
     <Dialog
@@ -386,14 +486,27 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
       :style="{ width: 'min(92vw, 420px)' }"
     >
       <div class="dialog-form">
-        <label class="form-label" for="restaurant-name-input">ชื่อร้านอาหาร</label>
-        <InputText
-          id="restaurant-name-input"
-          v-model="restaurantName"
-          placeholder="เช่น ร้านป้าสมศรี"
-          fluid
-          @keyup.enter="saveRestaurant"
-        />
+        <div class="form-group">
+          <label class="form-label" for="restaurant-name-input">ชื่อร้านอาหาร</label>
+          <InputText
+            id="restaurant-name-input"
+            v-model="restaurantName"
+            maxlength="100"
+            placeholder="เช่น ร้านป้าสมศรี"
+            :invalid="Boolean(restaurantError)"
+            fluid
+            @input="restaurantError = ''"
+            @keyup.enter="saveRestaurant"
+          />
+          <small
+            v-if="restaurantError"
+            :key="restaurantShakeKey"
+            class="form-error shake-error"
+            role="alert"
+          >
+            {{ restaurantError }}
+          </small>
+        </div>
       </div>
       <template #footer>
         <Button label="ยกเลิก" text severity="secondary" @click="showRestaurantDialog = false" />
@@ -411,11 +524,47 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
       <div class="dialog-form">
         <div class="form-group">
           <label class="form-label" for="menu-name-input">ชื่อเมนู</label>
-          <InputText id="menu-name-input" v-model="menuName" placeholder="เช่น ข้าวกะเพราหมูกรอบ" fluid />
+          <InputText
+            id="menu-name-input"
+            v-model="menuName"
+            maxlength="100"
+            placeholder="เช่น ข้าวกะเพราหมูกรอบ"
+            :invalid="Boolean(menuNameError)"
+            fluid
+            @input="menuNameError = ''"
+            @keyup.enter="saveMenu"
+          />
+          <small
+            v-if="menuNameError"
+            :key="`name-${menuShakeKey}`"
+            class="form-error shake-error"
+            role="alert"
+          >
+            {{ menuNameError }}
+          </small>
         </div>
         <div class="form-group">
           <label class="form-label" for="menu-price-input">ราคา (บาท)</label>
-          <InputNumber id="menu-price-input" v-model="menuPrice" :min="0" :step="5" suffix=" บาท" fluid />
+          <InputNumber
+            v-model="menuPrice"
+            inputId="menu-price-input"
+            :min="1"
+            :step="5"
+            :maxFractionDigits="2"
+            suffix=" บาท"
+            placeholder="เช่น 50"
+            :invalid="Boolean(menuPriceError)"
+            fluid
+            @update:modelValue="menuPriceError = ''"
+          />
+          <small
+            v-if="menuPriceError"
+            :key="`price-${menuShakeKey}`"
+            class="form-error shake-error"
+            role="alert"
+          >
+            {{ menuPriceError }}
+          </small>
         </div>
       </div>
       <template #footer>
@@ -446,8 +595,8 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 
 .header-left {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  flex-direction: column;
+  gap: 0.1rem;
 }
 
 .header-actions {
@@ -457,36 +606,34 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
   flex-wrap: wrap;
 }
 
-.header-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--border-radius-sm);
-  background: var(--mango-light);
-  color: var(--mango-dark);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.25rem;
-  flex-shrink: 0;
-}
-
 .roulette-cta {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.45rem 0.9rem;
-  border-radius: var(--border-radius);
+  min-height: 44px;
+  padding: 0.45rem 0.95rem;
+  border-radius: var(--border-radius-sm);
   background: var(--mango-light);
-  border: 1px solid var(--mango-accent);
+  border: 1px solid rgba(194, 132, 36, 0.5);
   color: var(--mango-dark);
   text-decoration: none;
   font-size: 0.85rem;
   font-weight: 700;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .roulette-cta:hover {
   background: var(--mango-accent);
+  border-color: var(--mango-accent);
   color: #ffffff;
+}
+
+.roulette-cta:active {
+  transform: scale(0.98);
 }
 
 .filter-bar {
@@ -520,8 +667,8 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 }
 
 .chip-btn {
-  min-height: 36px;
-  padding: 0.3rem 0.8rem;
+  min-height: 40px;
+  padding: 0.35rem 0.85rem;
   border-radius: var(--border-radius-full);
   border: 1px solid var(--surface-border);
   background: var(--surface-ground);
@@ -531,6 +678,21 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.chip-btn:hover {
+  background: var(--primary-light);
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.chip-btn:active {
+  transform: scale(0.97);
 }
 
 .chip-btn.active {
@@ -541,13 +703,19 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 
 .error-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   padding: 1rem;
   border-radius: var(--border-radius);
   background: var(--warning-coral-light);
-  border: 1px solid #fecaca;
+  border: 1px solid rgba(200, 50, 43, 0.25);
   color: var(--warning-coral);
+}
+
+.flex-1 {
+  flex: 1;
+  min-width: 180px;
 }
 
 .restaurants-grid {
@@ -571,7 +739,7 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 .restaurant-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.5rem;
   padding-bottom: 0.65rem;
   border-bottom: 1px solid var(--surface-border);
@@ -579,20 +747,25 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 
 .r-title-wrap {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.5rem;
   flex-wrap: wrap;
+  min-width: 0;
+  padding-top: 0.55rem;
 }
 
 .r-actions {
   display: flex;
   align-items: center;
   gap: 0.25rem;
+  flex-shrink: 0;
 }
 
 .icon-btn {
-  width: 30px;
-  height: 30px;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--border-radius-sm);
   border: 1px solid var(--surface-border);
   background: var(--surface-card);
@@ -601,20 +774,27 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 0.78rem;
-}
-
-.icon-btn.sm {
-  width: 28px;
-  height: 28px;
+  font-size: 0.88rem;
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .icon-btn:hover {
+  background: var(--primary-light);
   color: var(--primary-color);
   border-color: var(--primary-color);
 }
 
+.icon-btn:active {
+  transform: scale(0.95);
+}
+
 .icon-btn.danger:hover {
+  background: var(--warning-coral-light);
   color: var(--warning-coral);
   border-color: var(--warning-coral);
 }
@@ -624,6 +804,7 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--primary-color);
+  overflow-wrap: anywhere;
 }
 
 .menu-count {
@@ -654,57 +835,74 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
 
 .menu-row {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.65rem;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
   border-radius: var(--border-radius-sm);
+  border: 1px solid var(--surface-border);
   background: var(--surface-ground);
+}
+
+@media (min-width: 560px) {
+  .menu-row {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.65rem;
+  }
 }
 
 .menu-info {
   display: flex;
-  align-items: center;
-  gap: 0.45rem;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
   min-width: 0;
+  flex: 1;
 }
 
 .menu-name {
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 600;
   color: var(--text-main);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
-.menu-right {
+.menu-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.35rem;
   flex-shrink: 0;
 }
 
 .menu-price {
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 700;
   color: var(--primary-color);
-  margin-right: 0.15rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .quick-log-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  min-height: 30px;
-  padding: 0.2rem 0.55rem;
-  border-radius: var(--border-radius-full);
+  gap: 0.3rem;
+  min-height: 44px;
+  padding: 0.35rem 0.8rem;
+  border-radius: var(--border-radius-sm);
   border: 1px solid var(--primary-color);
   background: var(--surface-card);
   color: var(--primary-color);
   font-family: inherit;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .quick-log-btn:hover {
@@ -712,10 +910,14 @@ function confirmDeleteMenu(restaurantId: number, menu: Menu) {
   color: #ffffff;
 }
 
+.quick-log-btn:active {
+  transform: scale(0.97);
+}
+
 .dialog-form {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.9rem;
   padding-top: 0.25rem;
 }
 </style>

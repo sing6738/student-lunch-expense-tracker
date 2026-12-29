@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useOrdersStore } from '@/stores/orders'
+import { useBudgetStore } from '@/stores/budget'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import { ORDER_STATUSES } from '@/utils/constants'
 import type { OnlineOrder, OnlineOrderFormData } from '@/types/order'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -16,18 +18,34 @@ import { useToast } from 'primevue/usetoast'
 import { useConfirm } from 'primevue/useconfirm'
 
 const ordersStore = useOrdersStore()
+const budgetStore = useBudgetStore()
 const { formatTHB, formatDateShortTH, formatDateInput } = useFormat()
 const toast = useToast()
 const confirm = useConfirm()
 
 const PLATFORMS = ['Shopee', 'Lazada', 'Grab', 'LINE MAN', 'TikTok Shop', 'อื่นๆ']
 
+interface OrderFormState {
+  platform: string
+  store_name: string
+  item_name: string
+  price: number | null
+  shipping_cost: number | null
+  status: string
+  date: string
+  tracking_number: string
+  note: string
+}
+
 const statusFilter = ref<string>('all')
 const showDialog = ref(false)
 const editingOrder = ref<OnlineOrder | null>(null)
 const saving = ref(false)
+const updatingOrderId = ref<number | null>(null)
+const formError = ref('')
+const formShakeKey = ref(0)
 
-const form = ref<OnlineOrderFormData>({
+const form = ref<OrderFormState>({
   platform: 'Shopee',
   store_name: '',
   item_name: '',
@@ -37,6 +55,14 @@ const form = ref<OnlineOrderFormData>({
   date: formatDateInput(new Date()),
   tracking_number: '',
   note: ''
+})
+
+const platformOptions = computed(() => {
+  const current = (form.value.platform || '').trim()
+  if (current && !PLATFORMS.includes(current)) {
+    return [current, ...PLATFORMS]
+  }
+  return PLATFORMS
 })
 
 const filteredOrders = computed(() => {
@@ -56,6 +82,12 @@ const activeShippingCount = computed(() => {
     return s === 'ordered' || s === 'shipping'
   }).length
 })
+
+const totalOrderCount = computed(() => ordersStore.orders.length)
+
+const animatedOrderCount = useAnimatedNumber(totalOrderCount)
+const animatedActiveShipping = useAnimatedNumber(activeShippingCount)
+const animatedTotalSpent = useAnimatedNumber(totalSpent)
 
 function normalizeStatus(status: string): string {
   const s = (status || '').trim()
@@ -86,8 +118,24 @@ function getBadgeClass(color: string) {
   }
 }
 
+function refreshBudgetQuietly() {
+  void budgetStore.fetchBudgetSummary().catch(() => {})
+}
+
+function triggerFormError(message: string) {
+  formError.value = message
+  formShakeKey.value += 1
+  toast.add({
+    severity: 'warn',
+    summary: 'กรุณาตรวจสอบข้อมูล',
+    detail: message,
+    life: 3200
+  })
+}
+
 function openAddDialog() {
   editingOrder.value = null
+  formError.value = ''
   form.value = {
     platform: 'Shopee',
     store_name: '',
@@ -104,12 +152,13 @@ function openAddDialog() {
 
 function openEditDialog(order: OnlineOrder) {
   editingOrder.value = order
+  formError.value = ''
   form.value = {
     platform: order.platform || 'Shopee',
     store_name: order.store_name || '',
     item_name: order.item_name || '',
-    price: order.price || 0,
-    shipping_cost: order.shipping_cost || 0,
+    price: order.price ?? 0,
+    shipping_cost: order.shipping_cost ?? 0,
     status: normalizeStatus(order.status),
     date: order.order_date || formatDateInput(new Date()),
     tracking_number: order.tracking_number || '',
@@ -119,27 +168,97 @@ function openEditDialog(order: OnlineOrder) {
 }
 
 async function handleSave() {
-  if (!form.value.store_name.trim() || !form.value.item_name.trim()) {
-    toast.add({
-      severity: 'warn',
-      summary: 'กรุณากรอกข้อมูล',
-      detail: 'โปรดระบุชื่อร้านและชื่อสินค้า',
-      life: 3000
-    })
+  if (saving.value) return
+  formError.value = ''
+
+  const platform = (form.value.platform || '').trim()
+  const storeName = (form.value.store_name || '').trim()
+  const itemName = (form.value.item_name || '').trim()
+  const trackingNumber = (form.value.tracking_number || '').trim()
+  const note = (form.value.note || '').trim()
+  const status = normalizeStatus(form.value.status)
+  const dateStr = (form.value.date || '').trim()
+
+  if (!platform || platform.length > 50) {
+    triggerFormError('กรุณาเลือกแพลตฟอร์ม (ไม่เกิน 50 ตัวอักษร)')
     return
+  }
+  if (!dateStr) {
+    triggerFormError('กรุณาระบุวันที่สั่งซื้อ')
+    return
+  }
+  if (!storeName) {
+    triggerFormError('โปรดระบุชื่อร้านค้า')
+    return
+  }
+  if (storeName.length > 100) {
+    triggerFormError('ชื่อร้านค้าต้องไม่เกิน 100 ตัวอักษร')
+    return
+  }
+  if (!itemName) {
+    triggerFormError('โปรดระบุชื่อรายการสินค้า')
+    return
+  }
+  if (itemName.length > 100) {
+    triggerFormError('ชื่อรายการสินค้าต้องไม่เกิน 100 ตัวอักษร')
+    return
+  }
+  if (trackingNumber.length > 100) {
+    triggerFormError('เลขพัสดุต้องไม่เกิน 100 ตัวอักษร')
+    return
+  }
+  if (note.length > 200) {
+    triggerFormError('หมายเหตุต้องไม่เกิน 200 ตัวอักษร')
+    return
+  }
+
+  const rawPrice = form.value.price
+  const rawShipping = form.value.shipping_cost
+  if (rawPrice === null || rawPrice === undefined || !Number.isFinite(Number(rawPrice)) || Number(rawPrice) < 0) {
+    triggerFormError('กรุณาระบุราคาสินค้าเป็นตัวเลขที่มากกว่าหรือเท่ากับ 0 บาท')
+    return
+  }
+  if (
+    rawShipping === null ||
+    rawShipping === undefined ||
+    !Number.isFinite(Number(rawShipping)) ||
+    Number(rawShipping) < 0
+  ) {
+    triggerFormError('กรุณาระบุค่าจัดส่งเป็นตัวเลขที่มากกว่าหรือเท่ากับ 0 บาท')
+    return
+  }
+
+  const priceNum = Number(rawPrice)
+  const shippingNum = Number(rawShipping)
+  if (status !== 'cancelled' && priceNum + shippingNum <= 0) {
+    triggerFormError('ยอดรวม (ราคาสินค้า + ค่าจัดส่ง) ต้องมากกว่า 0 บาท ยกเว้นคำสั่งซื้อที่ยกเลิก')
+    return
+  }
+
+  const payload: OnlineOrderFormData = {
+    platform,
+    store_name: storeName,
+    item_name: itemName,
+    price: priceNum,
+    shipping_cost: shippingNum,
+    status,
+    date: dateStr,
+    tracking_number: trackingNumber,
+    note,
   }
 
   saving.value = true
   try {
     if (editingOrder.value) {
-      await ordersStore.updateOrder(editingOrder.value.id, form.value)
+      await ordersStore.updateOrder(editingOrder.value.id, payload)
       toast.add({ severity: 'success', summary: 'สำเร็จ', detail: 'แก้ไขคำสั่งซื้อเรียบร้อยแล้ว', life: 2500 })
     } else {
-      await ordersStore.addOrder(form.value)
+      await ordersStore.addOrder(payload)
       toast.add({ severity: 'success', summary: 'สำเร็จ', detail: 'เพิ่มคำสั่งซื้อเรียบร้อยแล้ว', life: 2500 })
     }
     showDialog.value = false
     await ordersStore.fetchOrders()
+    refreshBudgetQuietly()
   } catch (err: any) {
     toast.add({
       severity: 'error',
@@ -153,12 +272,23 @@ async function handleSave() {
 }
 
 async function handleQuickStatus(order: OnlineOrder, newStatus: string) {
+  if (updatingOrderId.value === order.id) return
+  if (normalizeStatus(order.status) === newStatus) return
+  updatingOrderId.value = order.id
   try {
     await ordersStore.updateStatus(order.id, newStatus)
     await ordersStore.fetchOrders()
+    refreshBudgetQuietly()
     toast.add({ severity: 'success', summary: 'อัปเดตสถานะแล้ว', life: 2000 })
-  } catch {
-    toast.add({ severity: 'error', summary: 'อัปเดตสถานะไม่สำเร็จ', life: 3000 })
+  } catch (err: any) {
+    toast.add({
+      severity: 'error',
+      summary: 'อัปเดตสถานะไม่สำเร็จ',
+      detail: err?.response?.data?.error?.message || 'กรุณาลองใหม่อีกครั้ง',
+      life: 3000
+    })
+  } finally {
+    updatingOrderId.value = null
   }
 }
 
@@ -173,9 +303,15 @@ function confirmDelete(order: OnlineOrder) {
     accept: async () => {
       try {
         await ordersStore.deleteOrder(order.id)
+        refreshBudgetQuietly()
         toast.add({ severity: 'success', summary: 'ลบสำเร็จ', life: 2000 })
-      } catch {
-        toast.add({ severity: 'error', summary: 'ลบรายการไม่สำเร็จ', life: 3000 })
+      } catch (err: any) {
+        toast.add({
+          severity: 'error',
+          summary: 'ลบรายการไม่สำเร็จ',
+          detail: err?.response?.data?.error?.message || 'กรุณาลองใหม่อีกครั้ง',
+          life: 3000
+        })
       }
     }
   })
@@ -183,10 +319,18 @@ function confirmDelete(order: OnlineOrder) {
 
 async function copyTracking(tracking: string) {
   try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error('Clipboard API unavailable')
+    }
     await navigator.clipboard.writeText(tracking)
     toast.add({ severity: 'info', summary: 'คัดลอกเลขพัสดุแล้ว', detail: tracking, life: 2000 })
   } catch {
-    // Ignore clipboard failure
+    toast.add({
+      severity: 'warn',
+      summary: 'ไม่สามารถคัดลอกอัตโนมัติได้',
+      detail: `กรุณาคัดลอกเลขพัสดุด้วยตนเอง: ${tracking}`,
+      life: 3500
+    })
   }
 }
 
@@ -205,42 +349,40 @@ onMounted(() => {
 
 <template>
   <div class="orders-page">
-    <div class="page-header-row">
+    <div class="page-header-row stagger-enter" style="--stagger: 0">
       <div class="header-left">
-        <div class="header-icon">
-          <i class="pi pi-shopping-bag"></i>
-        </div>
-        <div>
-          <h1 class="page-title">คำสั่งซื้อออนไลน์</h1>
-          <p class="page-subtitle">ติดตามรายการสั่งอาหาร/ของใช้ออนไลน์และเลขพัสดุ</p>
-        </div>
+        <p class="editorial-eyebrow">ติดตามการจัดส่งและค่าใช้จ่าย</p>
+        <h1 class="page-title">คำสั่งซื้อออนไลน์</h1>
+        <p class="page-subtitle">รวบรวมรายการสั่งอาหาร ของใช้ และเลขพัสดุไว้ในหน้าเดียว</p>
       </div>
 
       <Button label="เพิ่มคำสั่งซื้อ" icon="pi pi-plus" @click="openAddDialog" />
     </div>
 
     <!-- Summary Strip -->
-    <div class="summary-grid">
+    <div class="summary-grid stagger-enter" style="--stagger: 1">
       <div class="app-card stat-card">
         <span class="stat-label">รายการทั้งหมด</span>
-        <strong class="stat-value tabular-nums">{{ ordersStore.orders.length }} รายการ</strong>
+        <strong class="stat-value tabular-nums">{{ animatedOrderCount }} รายการ</strong>
       </div>
       <div class="app-card stat-card">
         <span class="stat-label">รอจัดส่ง / กำลังส่ง</span>
-        <strong class="stat-value tabular-nums accent">{{ activeShippingCount }} รายการ</strong>
+        <strong class="stat-value tabular-nums accent">{{ animatedActiveShipping }} รายการ</strong>
       </div>
       <div class="app-card stat-card">
         <span class="stat-label">ยอดสั่งซื้อรวม</span>
-        <strong class="stat-value tabular-nums primary">{{ formatTHB(totalSpent) }}</strong>
+        <strong class="stat-value tabular-nums primary">{{ formatTHB(animatedTotalSpent) }}</strong>
       </div>
     </div>
 
-    <!-- Status Filter Chips -->
-    <div class="filter-chips" role="tablist" aria-label="กรองตามสถานะ">
+    <!-- Status Filter Tabs -->
+    <div class="segmented-control status-segmented stagger-enter" style="--stagger: 2" role="tablist" aria-label="กรองตามสถานะ">
       <button
         type="button"
-        class="filter-chip"
-        :class="{ active: statusFilter === 'all' }"
+        role="tab"
+        :aria-selected="statusFilter === 'all'"
+        class="segmented-btn"
+        :class="{ 'is-active': statusFilter === 'all' }"
         @click="statusFilter = 'all'"
       >
         ทั้งหมด ({{ ordersStore.orders.length }})
@@ -249,8 +391,10 @@ onMounted(() => {
         v-for="st in ORDER_STATUSES"
         :key="st.value"
         type="button"
-        class="filter-chip"
-        :class="{ active: statusFilter === st.value }"
+        role="tab"
+        :aria-selected="statusFilter === st.value"
+        class="segmented-btn"
+        :class="{ 'is-active': statusFilter === st.value }"
         @click="statusFilter = st.value"
       >
         {{ st.label }}
@@ -258,8 +402,8 @@ onMounted(() => {
     </div>
 
     <!-- Error -->
-    <div v-if="ordersStore.error" class="error-banner">
-      <i class="pi pi-exclamation-triangle"></i>
+    <div v-if="ordersStore.error" class="error-banner" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
       <span class="flex-1">{{ ordersStore.error }}</span>
       <Button label="ลองใหม่" size="small" outlined @click="loadOrders" />
     </div>
@@ -270,12 +414,22 @@ onMounted(() => {
     <!-- Empty -->
     <div v-else-if="filteredOrders.length === 0" class="app-card">
       <EmptyState
+        v-if="ordersStore.orders.length === 0"
         icon="pi pi-shopping-bag"
         title="ยังไม่มีรายการคำสั่งซื้อ"
-        message="บันทึกรายการสั่งซื้อออนไลน์เพื่อติดตามสถานะและค่าใช้จ่ายได้ง่ายๆ"
+        message="บันทึกรายการสั่งซื้อออนไลน์เพื่อติดตามสถานะจัดส่งและยอดใช้จ่ายในแต่ละวัน"
         actionLabel="เพิ่มคำสั่งซื้อแรก"
         actionIcon="pi pi-plus"
         :onAction="openAddDialog"
+      />
+      <EmptyState
+        v-else
+        icon="pi pi-filter"
+        title="ไม่พบคำสั่งซื้อในสถานะนี้"
+        message="ลองเปลี่ยนตัวกรองสถานะเพื่อดูรายการทั้งหมดที่บันทึกไว้"
+        actionLabel="แสดงทั้งหมด"
+        actionIcon="pi pi-refresh"
+        :onAction="() => { statusFilter = 'all' }"
       />
     </div>
 
@@ -285,7 +439,7 @@ onMounted(() => {
         <div class="order-top">
           <div class="order-meta">
             <span class="badge badge-neutral">{{ order.platform }}</span>
-            <span class="order-date">{{ formatDateShortTH(order.order_date) }}</span>
+            <span class="order-date tabular-nums">{{ formatDateShortTH(order.order_date) }}</span>
           </div>
           <span :class="['badge', getBadgeClass(getStatusMeta(order.status).color)]">
             {{ getStatusMeta(order.status).label }}
@@ -296,7 +450,8 @@ onMounted(() => {
           <div class="order-info">
             <h3 class="order-item">{{ order.item_name }}</h3>
             <p class="order-store">
-              <i class="pi pi-shop"></i> {{ order.store_name }}
+              <i class="pi pi-shop" aria-hidden="true"></i>
+              <span>{{ order.store_name }}</span>
             </p>
           </div>
           <div class="order-price-box">
@@ -314,12 +469,13 @@ onMounted(() => {
             v-if="order.tracking_number"
             type="button"
             class="tracking-pill"
-            @click="copyTracking(order.tracking_number)"
+            :aria-label="`คัดลอกเลขพัสดุ ${order.tracking_number}`"
             title="แตะเพื่อคัดลอกเลขพัสดุ"
+            @click="copyTracking(order.tracking_number)"
           >
-            <i class="pi pi-truck"></i>
-            <span>{{ order.tracking_number }}</span>
-            <i class="pi pi-copy"></i>
+            <i class="pi pi-truck" aria-hidden="true"></i>
+            <span class="tabular-nums">{{ order.tracking_number }}</span>
+            <i class="pi pi-copy" aria-hidden="true"></i>
           </button>
           <p v-if="order.note" class="order-note">{{ order.note }}</p>
         </div>
@@ -330,6 +486,9 @@ onMounted(() => {
             :options="ORDER_STATUSES"
             optionLabel="label"
             optionValue="value"
+            :disabled="updatingOrderId === order.id"
+            :loading="updatingOrderId === order.id"
+            :aria-label="`เปลี่ยนสถานะคำสั่งซื้อ ${order.item_name}`"
             class="status-select"
             @update:modelValue="(val) => handleQuickStatus(order, val)"
           />
@@ -338,7 +497,8 @@ onMounted(() => {
               icon="pi pi-pencil"
               text
               rounded
-              aria-label="แก้ไข"
+              :disabled="updatingOrderId === order.id"
+              :aria-label="`แก้ไขคำสั่งซื้อ ${order.item_name}`"
               @click="openEditDialog(order)"
             />
             <Button
@@ -346,7 +506,8 @@ onMounted(() => {
               text
               rounded
               severity="danger"
-              aria-label="ลบ"
+              :disabled="updatingOrderId === order.id"
+              :aria-label="`ลบคำสั่งซื้อ ${order.item_name}`"
               @click="confirmDelete(order)"
             />
           </div>
@@ -362,63 +523,127 @@ onMounted(() => {
       :style="{ width: '92vw', maxWidth: '500px' }"
     >
       <form class="order-form" @submit.prevent="handleSave">
+        <div
+          v-if="formError"
+          :key="formShakeKey"
+          class="inline-form-error shake-error"
+          role="alert"
+        >
+          <i class="pi pi-exclamation-circle" aria-hidden="true"></i>
+          <span>{{ formError }}</span>
+        </div>
+
         <div class="form-row-2">
           <div class="form-group">
-            <label class="form-label">แพลตฟอร์ม</label>
-            <Select v-model="form.platform" :options="PLATFORMS" fluid />
+            <label class="form-label" for="order-platform">แพลตฟอร์ม</label>
+            <Select v-model="form.platform" inputId="order-platform" :options="platformOptions" fluid />
           </div>
           <div class="form-group">
-            <label class="form-label">วันที่สั่งซื้อ</label>
-            <InputText v-model="form.date" type="date" fluid />
+            <label class="form-label" for="order-date">วันที่สั่งซื้อ</label>
+            <InputText id="order-date" v-model="form.date" type="date" fluid />
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label">ชื่อร้านค้า *</label>
-          <InputText v-model="form.store_name" placeholder="เช่น ร้านขนมปังโฮมเมด" fluid />
+          <label class="form-label" for="order-store">ชื่อร้านค้า *</label>
+          <InputText
+            id="order-store"
+            v-model="form.store_name"
+            maxlength="100"
+            placeholder="เช่น ร้านขนมปังโฮมเมด"
+            fluid
+            @input="formError = ''"
+          />
         </div>
 
         <div class="form-group">
-          <label class="form-label">รายการสินค้า *</label>
-          <InputText v-model="form.item_name" placeholder="เช่น แซนด์วิชอกไก่ / กาแฟเย็น" fluid />
+          <label class="form-label" for="order-item">รายการสินค้า *</label>
+          <InputText
+            id="order-item"
+            v-model="form.item_name"
+            maxlength="100"
+            placeholder="เช่น แซนด์วิชอกไก่ / กาแฟเย็น"
+            fluid
+            @input="formError = ''"
+          />
         </div>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label class="form-label">ราคาสินค้า (บาท)</label>
-            <InputNumber v-model="form.price" :min="0" suffix=" บาท" fluid />
+            <label class="form-label" for="order-price">ราคาสินค้า (บาท)</label>
+            <InputNumber
+              v-model="form.price"
+              inputId="order-price"
+              :min="0"
+              :maxFractionDigits="2"
+              suffix=" บาท"
+              fluid
+              @update:modelValue="formError = ''"
+            />
           </div>
           <div class="form-group">
-            <label class="form-label">ค่าจัดส่ง (บาท)</label>
-            <InputNumber v-model="form.shipping_cost" :min="0" suffix=" บาท" fluid />
+            <label class="form-label" for="order-shipping">ค่าจัดส่ง (บาท)</label>
+            <InputNumber
+              v-model="form.shipping_cost"
+              inputId="order-shipping"
+              :min="0"
+              :maxFractionDigits="2"
+              suffix=" บาท"
+              fluid
+              @update:modelValue="formError = ''"
+            />
           </div>
         </div>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label class="form-label">สถานะ</label>
+            <label class="form-label" for="order-status">สถานะ</label>
             <Select
               v-model="form.status"
+              inputId="order-status"
               :options="ORDER_STATUSES"
               optionLabel="label"
               optionValue="value"
               fluid
+              @update:modelValue="formError = ''"
             />
           </div>
           <div class="form-group">
-            <label class="form-label">เลขพัสดุ (ถ้ามี)</label>
-            <InputText v-model="form.tracking_number" placeholder="เช่น TH0123456" fluid />
+            <label class="form-label" for="order-tracking">เลขพัสดุ (ถ้ามี)</label>
+            <InputText
+              id="order-tracking"
+              v-model="form.tracking_number"
+              maxlength="100"
+              placeholder="เช่น TH0123456"
+              fluid
+            />
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label">หมายเหตุ</label>
-          <Textarea v-model="form.note" rows="2" placeholder="รายละเอียดเพิ่มเติม..." fluid />
+          <div class="label-counter-row">
+            <label class="form-label" for="order-note">หมายเหตุ</label>
+            <span class="char-counter tabular-nums">{{ (form.note || '').length }}/200</span>
+          </div>
+          <Textarea
+            id="order-note"
+            v-model="form.note"
+            maxlength="200"
+            rows="2"
+            placeholder="รายละเอียดเพิ่มเติม..."
+            fluid
+          />
         </div>
 
         <div class="dialog-footer">
           <Button type="button" label="ยกเลิก" severity="secondary" outlined @click="showDialog = false" />
-          <Button type="submit" :label="editingOrder ? 'บันทึกการแก้ไข' : 'เพิ่มคำสั่งซื้อ'" icon="pi pi-check" :loading="saving" />
+          <Button
+            type="submit"
+            :label="editingOrder ? 'บันทึกการแก้ไข' : 'เพิ่มคำสั่งซื้อ'"
+            icon="pi pi-check"
+            :loading="saving"
+            :disabled="saving"
+          />
         </div>
       </form>
     </Dialog>
@@ -445,21 +670,8 @@ onMounted(() => {
 
 .header-left {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.header-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--border-radius-sm);
-  background: var(--primary-light);
-  color: var(--primary-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.25rem;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.1rem;
 }
 
 .summary-grid {
@@ -499,42 +711,36 @@ onMounted(() => {
   color: var(--mango-dark);
 }
 
-.filter-chips {
-  display: flex;
-  gap: 0.45rem;
+.status-segmented {
+  max-width: 100%;
   overflow-x: auto;
-  padding-bottom: 0.2rem;
+  scrollbar-width: none;
 }
 
-.filter-chip {
-  min-height: 38px;
-  padding: 0.35rem 0.85rem;
-  border-radius: var(--border-radius-full);
-  border: 1px solid var(--surface-border);
-  background: var(--surface-card);
-  color: var(--text-main);
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
+.status-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.status-segmented .segmented-btn {
   white-space: nowrap;
-  cursor: pointer;
-}
-
-.filter-chip.active {
-  background: var(--primary-color);
-  border-color: var(--primary-color);
-  color: #ffffff;
+  flex: 1 0 auto;
 }
 
 .error-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   padding: 1rem;
   border-radius: var(--border-radius);
   background: var(--warning-coral-light);
-  border: 1px solid #fecaca;
+  border: 1px solid rgba(200, 50, 43, 0.25);
   color: var(--warning-coral);
+}
+
+.flex-1 {
+  flex: 1;
+  min-width: 180px;
 }
 
 .orders-list {
@@ -560,6 +766,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 .order-date {
@@ -574,11 +781,16 @@ onMounted(() => {
   gap: 0.75rem;
 }
 
+.order-info {
+  min-width: 0;
+}
+
 .order-item {
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--text-main);
+  overflow-wrap: anywhere;
 }
 
 .order-store {
@@ -610,7 +822,7 @@ onMounted(() => {
 .order-extra {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 .tracking-pill {
@@ -618,14 +830,30 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.3rem 0.7rem;
+  min-height: 40px;
+  padding: 0.35rem 0.8rem;
   border-radius: var(--border-radius-full);
   border: 1px dashed var(--surface-border-strong);
   background: var(--surface-ground);
   color: var(--text-main);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-family: inherit;
   cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.tracking-pill:hover {
+  background: var(--primary-light);
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.tracking-pill:active {
+  transform: scale(0.97);
 }
 
 .order-note {
@@ -635,6 +863,7 @@ onMounted(() => {
   background: var(--surface-ground);
   padding: 0.5rem 0.75rem;
   border-radius: var(--border-radius-sm);
+  overflow-wrap: anywhere;
 }
 
 .order-actions {
@@ -656,10 +885,40 @@ onMounted(() => {
   gap: 0.25rem;
 }
 
+.icon-actions :deep(.p-button) {
+  width: 44px;
+  height: 44px;
+}
+
 .order-form {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
+}
+
+.inline-form-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--border-radius-sm);
+  background: var(--warning-coral-light);
+  border: 1px solid rgba(200, 50, 43, 0.28);
+  color: var(--warning-coral);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.label-counter-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.char-counter {
+  font-size: 0.74rem;
+  color: var(--text-light);
 }
 
 .form-row-2 {

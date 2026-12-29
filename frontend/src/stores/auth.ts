@@ -1,6 +1,12 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '@/api/auth'
+import { useExpensesStore } from '@/stores/expenses'
+import { useBudgetStore } from '@/stores/budget'
+import { useMonthlyBudgetStore } from '@/stores/monthlyBudget'
+import { useAnalyticsStore } from '@/stores/analytics'
+import { useOrdersStore } from '@/stores/orders'
+import { useRestaurantsStore } from '@/stores/restaurants'
 import type { User } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -11,16 +17,43 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => !!token.value)
 
+  function resetUserData() {
+    try {
+      localStorage.removeItem('lunch_roulette_prefs')
+    } catch {
+      // ignore storage access errors
+    }
+    // Lazy lookup inside function body avoids circular store initialization
+    useExpensesStore().resetState()
+    useBudgetStore().resetState()
+    useMonthlyBudgetStore().resetState()
+    useAnalyticsStore().resetState()
+    useOrdersStore().resetState()
+    useRestaurantsStore().resetState()
+    if (typeof caches !== 'undefined') {
+      caches.delete('api-cache').catch(() => {})
+    }
+  }
+
   function setAuth(newUser: User, newToken: string) {
+    if (user.value && user.value.id !== newUser.id) {
+      resetUserData()
+    }
     user.value = newUser
     token.value = newToken
     localStorage.setItem('token', newToken)
+    void useExpensesStore().refreshOfflineQueueCount().catch(() => {})
   }
 
   function clearAuth() {
     user.value = null
     token.value = null
-    localStorage.removeItem('token')
+    try {
+      localStorage.removeItem('token')
+    } catch {
+      // ignore storage access errors
+    }
+    resetUserData()
   }
 
   async function login(usernameOrPayload: string | { username: string; password: string }, passwordParam?: string) {
@@ -82,7 +115,11 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const res = await authApi.getMe()
       if (res.data.success && res.data.data) {
+        if (user.value && user.value.id !== res.data.data.id) {
+          resetUserData()
+        }
         user.value = res.data.data
+        void useExpensesStore().refreshOfflineQueueCount().catch(() => {})
         return true
       }
       clearAuth()

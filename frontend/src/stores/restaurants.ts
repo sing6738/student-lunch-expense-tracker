@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { restaurantsApi } from '@/api/restaurants'
+import { isSystemRestaurantName } from '@/utils/constants'
 import type { Restaurant, Menu } from '@/types/restaurant'
 
 export const useRestaurantsStore = defineStore('restaurants', () => {
@@ -11,20 +12,33 @@ export const useRestaurantsStore = defineStore('restaurants', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
-  const activeRestaurants = computed(() => restaurants.value.filter(r => r.is_active))
+  let fetchSeq = 0
+  let resetSeq = 0
+
+  const activeRestaurants = computed(() =>
+    restaurants.value.filter((r) => r.is_active && !isSystemRestaurantName(r.name))
+  )
 
   async function fetchRestaurants() {
+    const seq = ++fetchSeq
     loading.value = true
     error.value = null
     try {
       const res = await restaurantsApi.list()
-      restaurants.value = res.data.data ?? []
-      return restaurants.value
+      const data = (res.data.data ?? []).filter((r) => !isSystemRestaurantName(r.name))
+      if (seq === fetchSeq) {
+        restaurants.value = data
+      }
+      return data
     } catch (err: any) {
-      error.value = err.response?.data?.error?.message || 'โหลดรายชื่อร้านไม่สำเร็จ'
+      if (seq === fetchSeq) {
+        error.value = err.response?.data?.error?.message || 'โหลดรายชื่อร้านไม่สำเร็จ'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (seq === fetchSeq) {
+        loading.value = false
+      }
     }
   }
 
@@ -32,9 +46,12 @@ export const useRestaurantsStore = defineStore('restaurants', () => {
     if (!force && menusByRestaurant.value[restaurantId]) {
       return menusByRestaurant.value[restaurantId]
     }
+    const currentReset = resetSeq
     const res = await restaurantsApi.getMenus(restaurantId)
     const data = res.data.data ?? []
-    menusByRestaurant.value[restaurantId] = data
+    if (currentReset === resetSeq) {
+      menusByRestaurant.value[restaurantId] = data
+    }
     return data
   }
 
@@ -85,6 +102,15 @@ export const useRestaurantsStore = defineStore('restaurants', () => {
     menusByRestaurant.value[restaurantId] = current.filter((m) => m.id !== menuId)
   }
 
+  function resetState() {
+    fetchSeq++
+    resetSeq++
+    restaurants.value = []
+    menusByRestaurant.value = {}
+    loading.value = false
+    error.value = null
+  }
+
   return {
     restaurants,
     menusByRestaurant,
@@ -99,5 +125,6 @@ export const useRestaurantsStore = defineStore('restaurants', () => {
     createMenu,
     updateMenu,
     deleteMenu,
+    resetState,
   }
 })

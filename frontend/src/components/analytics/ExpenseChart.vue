@@ -29,6 +29,7 @@ ChartJS.register(
 interface Props {
   labels: string[]
   data: number[]
+  rangeLabel?: string
 }
 
 const props = defineProps<Props>()
@@ -125,8 +126,8 @@ const chartOptions = {
 <template>
   <div class="chart-wrapper">
     <div v-if="!hasData" class="chart-empty">
-      <i class="pi pi-chart-line"></i>
-      <p>ยังไม่มีข้อมูลรายจ่ายในช่วง 7 วันที่ผ่านมา</p>
+      <i class="pi pi-chart-line" aria-hidden="true"></i>
+      <p>{{ rangeLabel ? `ยังไม่มีข้อมูลรายจ่าย (${rangeLabel})` : 'ยังไม่มีข้อมูลรายจ่ายในช่วงเวลานี้' }}</p>
     </div>
     <div v-else class="chart-container">
       <Line :data="chartData" :options="chartOptions" />

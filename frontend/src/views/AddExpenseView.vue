@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useExpensesStore } from '@/stores/expenses'
 import { useBudgetStore } from '@/stores/budget'
 import { useFormat } from '@/composables/useFormat'
+import { formatDateInput, formatDateShortTH, getBangkokTodayStr } from '@/utils/date'
 import ExpenseForm from '@/components/expense/ExpenseForm.vue'
 import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import { useToast } from 'primevue/usetoast'
@@ -15,13 +16,28 @@ const budgetStore = useBudgetStore()
 const toast = useToast()
 const { formatTHB } = useFormat()
 
+function parsePositiveQueryInt(val: unknown): number | undefined {
+  const raw = Array.isArray(val) ? val[0] : val
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : undefined
+}
+
+function parseFiniteQueryPrice(val: unknown): number | undefined {
+  const raw = Array.isArray(val) ? val[0] : val
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : undefined
+}
+
 // Pre-fill query parameters if navigated from roulette or quick reorder
 const initialData = computed(() => {
+  const rawCategory = Array.isArray(route.query.category) ? route.query.category[0] : route.query.category
   return {
-    restaurant_id: route.query.restaurant_id ? Number(route.query.restaurant_id) : undefined,
-    menu_id: route.query.menu_id ? Number(route.query.menu_id) : undefined,
-    price: route.query.price ? Number(route.query.price) : undefined,
-    category: route.query.category as string || undefined,
+    restaurant_id: parsePositiveQueryInt(route.query.restaurant_id),
+    menu_id: parsePositiveQueryInt(route.query.menu_id),
+    price: parseFiniteQueryPrice(route.query.price),
+    category: typeof rawCategory === 'string' && rawCategory.trim() ? rawCategory : undefined,
   }
 })
 
@@ -29,33 +45,66 @@ const initialData = computed(() => {
 const showSuccessModal = ref(false)
 const savedRecord = ref<{
   amount: number
+  date: string
+  isToday: boolean
   isOffline: boolean
-  remainingBudget: number
+  budgetState: 'configured' | 'unset' | 'unavailable'
+  remainingBudget: number | null
 } | null>(null)
-const isSubmitting = ref(false)
+const submitting = ref(false)
+
+watch(showSuccessModal, (open) => {
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = open ? 'hidden' : ''
+  }
+})
+
+onUnmounted(() => {
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = ''
+  }
+})
 
 const handleSubmit = async (data: any) => {
-  isSubmitting.value = true
+  if (submitting.value) return
+  submitting.value = true
   try {
-    const status = await expensesStore.addExpense(data)
-    
-    // Calculate projected remaining budget locally first
-    const currentRemaining = budgetStore.summary?.remaining_today ?? (budgetStore.summary?.daily_budget ?? 0)
-    let finalRemaining = currentRemaining - Number(data.amount)
+    const savedAmount = Number(data.amount) || 0
+    const savedDate = data.date ? (formatDateInput(data.date) || getBangkokTodayStr()) : getBangkokTodayStr()
+    const isToday = savedDate === getBangkokTodayStr()
+
+    const status = await expensesStore.addExpense({ ...data, date: savedDate })
+
+    let finalRemaining: number | null = null
+    let budgetState: 'configured' | 'unset' | 'unavailable' = 'unavailable'
 
     if (status === 'offline') {
       // Offline-queued: Do NOT trigger network request fetchBudgetSummary()!
-      // Update local store summary optimistically so UI remains consistent
-      if (budgetStore.summary) {
-        budgetStore.summary.spent_today += Number(data.amount)
-        budgetStore.summary.remaining_today = finalRemaining
-        budgetStore.summary.is_over_budget = finalRemaining < 0
+      if (budgetStore.summary === null) {
+        budgetState = 'unavailable'
+      } else if ((budgetStore.summary.daily_budget ?? 0) > 0) {
+        budgetState = 'configured'
+        if (isToday) {
+          finalRemaining = budgetStore.summary.remaining_today - savedAmount
+          budgetStore.summary.spent_today += savedAmount
+          budgetStore.summary.remaining_today = finalRemaining
+          budgetStore.summary.is_over_budget = finalRemaining < 0
+        }
+      } else {
+        budgetState = 'unset'
+        if (isToday) {
+          budgetStore.summary.spent_today += savedAmount
+          budgetStore.summary.is_over_budget = false
+        }
       }
-      
+
       savedRecord.value = {
-        amount: Number(data.amount),
+        amount: savedAmount,
+        date: savedDate,
+        isToday,
         isOffline: true,
-        remainingBudget: finalRemaining
+        budgetState,
+        remainingBudget: isToday && budgetState === 'configured' ? finalRemaining : null
       }
       showSuccessModal.value = true
 
@@ -66,20 +115,35 @@ const handleSubmit = async (data: any) => {
         life: 4000
       })
     } else {
-      // Online: attempt to refresh budget summary, falling back to local calculation if network blips
+      // Online: attempt to refresh budget summary, falling back safely if network blips
       try {
         await budgetStore.fetchBudgetSummary()
-        if (budgetStore.summary) {
-          finalRemaining = budgetStore.summary.remaining_today
+        if (budgetStore.summary === null) {
+          budgetState = 'unavailable'
+        } else if ((budgetStore.summary.daily_budget ?? 0) > 0) {
+          budgetState = 'configured'
+          finalRemaining = isToday ? budgetStore.summary.remaining_today : null
+        } else {
+          budgetState = 'unset'
         }
       } catch {
-        // network blip after save; keep projected remaining
+        if (budgetStore.summary === null) {
+          budgetState = 'unavailable'
+        } else if ((budgetStore.summary.daily_budget ?? 0) > 0) {
+          budgetState = 'configured'
+          finalRemaining = isToday ? budgetStore.summary.remaining_today - savedAmount : null
+        } else {
+          budgetState = 'unset'
+        }
       }
 
       savedRecord.value = {
-        amount: Number(data.amount),
+        amount: savedAmount,
+        date: savedDate,
+        isToday,
         isOffline: false,
-        remainingBudget: finalRemaining
+        budgetState,
+        remainingBudget: isToday && budgetState === 'configured' ? finalRemaining : null
       }
       showSuccessModal.value = true
 
@@ -91,14 +155,15 @@ const handleSubmit = async (data: any) => {
       })
     }
   } catch (err: any) {
+    const detail = err.response?.data?.error?.message || expensesStore.error || err.message || 'ไม่สามารถบันทึกรายจ่ายได้'
     toast.add({
       severity: 'error',
       summary: 'บันทึกไม่สำเร็จ',
-      detail: expensesStore.error || err.message,
-      life: 3000
+      detail,
+      life: 3500
     })
   } finally {
-    isSubmitting.value = false
+    submitting.value = false
   }
 }
 
@@ -110,6 +175,7 @@ function handleAddAnother() {
 }
 
 function handleBackHome() {
+  showSuccessModal.value = false
   router.push('/')
 }
 </script>
@@ -134,7 +200,7 @@ function handleBackHome() {
             <span>รอซิงค์อัตโนมัติเมื่อออนไลน์</span>
           </div>
           <p v-else class="success-sub">
-            ข้อมูลค่าอาหารถูกบันทึกเข้าระบบเรียบร้อยแล้ว
+            {{ savedRecord?.isToday ? (savedRecord.budgetState === 'configured' ? 'ตัดยอดมื้ออาหารออกจากงบวันนี้แล้ว' : 'บันทึกมื้ออาหารวันนี้เรียบร้อยแล้ว') : `บันทึกย้อนหลังวันที่ ${formatDateShortTH(savedRecord?.date || '')} เรียบร้อยแล้ว` }}
           </p>
 
           <div class="success-summary-box">
@@ -142,16 +208,28 @@ function handleBackHome() {
               <span class="label">ยอดที่บันทึก</span>
               <span class="value font-bold text-main tabular-nums">{{ formatTHB(savedRecord?.amount || 0) }}</span>
             </div>
-            <div class="summary-line">
+            <div v-if="savedRecord && !savedRecord.isToday" class="summary-line">
+              <span class="label">ผลกระทบงบวันนี้</span>
+              <span class="value font-semibold text-muted">ไม่กระทบงบวันนี้</span>
+            </div>
+            <div v-else-if="savedRecord && savedRecord.budgetState === 'configured' && savedRecord.remainingBudget !== null" class="summary-line">
               <span class="label">
-                {{ savedRecord?.isOffline ? 'งบคงเหลือคาดการณ์' : 'งบคงเหลือวันนี้' }}
+                {{ savedRecord.isOffline ? 'งบคงเหลือคาดการณ์' : 'งบคงเหลือวันนี้' }}
               </span>
               <span
                 class="value font-bold tabular-nums"
-                :class="(savedRecord?.remainingBudget || 0) < 0 ? 'text-coral' : 'text-primary'"
+                :class="savedRecord.remainingBudget < 0 ? 'text-coral' : 'text-primary'"
               >
-                {{ formatTHB(savedRecord?.remainingBudget || 0) }}
+                {{ formatTHB(savedRecord.remainingBudget) }}
               </span>
+            </div>
+            <div v-else-if="savedRecord && savedRecord.budgetState === 'unset'" class="summary-line">
+              <span class="label">งบคงเหลือวันนี้</span>
+              <span class="value text-muted">ยังไม่ได้ตั้งงบรายวัน</span>
+            </div>
+            <div v-else class="summary-line">
+              <span class="label">งบคงเหลือวันนี้</span>
+              <span class="value text-muted">ไม่สามารถตรวจสอบงบได้ในขณะนี้</span>
             </div>
           </div>
 
@@ -173,26 +251,27 @@ function handleBackHome() {
     <div class="page-header-row">
       <div class="page-header-left">
         <button type="button" class="back-link-btn" aria-label="ย้อนกลับ" @click="router.back()">
-          <i class="pi pi-arrow-left"></i>
+          <i class="pi pi-arrow-left" aria-hidden="true"></i>
         </button>
         <div>
           <h1 class="page-title">บันทึกมื้อกลางวัน</h1>
-          <p class="page-sub">บันทึกง่าย รวดเร็วในไม่กี่วินาที</p>
+          <p class="page-sub">เลือกร้านและเมนูในโรงอาหาร หักงบวันนี้ให้อัตโนมัติ</p>
         </div>
       </div>
       <router-link to="/expenses/add-multi" class="multi-link-pill">
-        <i class="pi pi-list-check"></i>
+        <i class="pi pi-list-check" aria-hidden="true"></i>
         <span>หลายรายการ</span>
       </router-link>
     </div>
 
     <!-- Form Container -->
     <div class="form-wrapper">
-      <ExpenseForm 
+      <ExpenseForm
         :key="route.fullPath"
         :initial-data="initialData"
-        @submit="handleSubmit" 
-        @cancel="router.back()" 
+        :is-submitting="submitting"
+        @submit="handleSubmit"
+        @cancel="router.back()"
       />
     </div>
   </div>
@@ -232,11 +311,15 @@ function handleBackHome() {
   color: var(--text-main);
   font-size: 1rem;
   flex-shrink: 0;
-  transition: background-color var(--transition-fast);
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .back-link-btn:hover {
   background: var(--surface-hover);
+}
+
+.back-link-btn:active {
+  transform: scale(0.95);
 }
 
 .multi-link-pill {
@@ -252,11 +335,15 @@ function handleBackHome() {
   text-decoration: none;
   white-space: nowrap;
   min-height: 44px;
-  transition: background-color var(--transition-fast);
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .multi-link-pill:hover {
-  background: rgba(27, 77, 62, 0.14);
+  background: rgba(22, 62, 50, 0.14);
+}
+
+.multi-link-pill:active {
+  transform: scale(0.97);
 }
 
 .page-title {
@@ -278,7 +365,7 @@ function handleBackHome() {
   border: 1px solid var(--surface-border);
   border-radius: var(--border-radius-lg);
   padding: 1.25rem 1rem;
-  box-shadow: 0 4px 16px rgba(27, 77, 62, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Success Modal */
@@ -367,7 +454,32 @@ function handleBackHome() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.5rem;
   font-size: 0.85rem;
+}
+
+.label {
+  color: var(--text-muted);
+}
+
+.font-bold {
+  font-weight: 700;
+}
+
+.font-semibold {
+  font-weight: 600;
+}
+
+.text-main {
+  color: var(--text-main);
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+.text-primary {
+  color: var(--primary-color);
 }
 
 .text-coral {
@@ -383,7 +495,7 @@ function handleBackHome() {
 .action-btn-primary {
   width: 100%;
   background: var(--primary-color);
-  color: #ffffff;
+  color: var(--primary-text);
   border: none;
   border-radius: var(--border-radius);
   padding: 0.75rem;
@@ -396,11 +508,20 @@ function handleBackHome() {
   gap: 0.4rem;
   font-family: inherit;
   min-height: 48px;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.action-btn-primary:hover {
+  background: var(--primary-color-hover);
+}
+
+.action-btn-primary:active {
+  transform: scale(0.985);
 }
 
 .action-btn-secondary {
   width: 100%;
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-main);
   border: 1.5px solid var(--surface-border);
   border-radius: var(--border-radius);
@@ -414,9 +535,14 @@ function handleBackHome() {
   gap: 0.4rem;
   font-family: inherit;
   min-height: 48px;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .action-btn-secondary:hover {
   background: var(--surface-hover);
+}
+
+.action-btn-secondary:active {
+  transform: scale(0.985);
 }
 </style>

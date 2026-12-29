@@ -184,6 +184,35 @@ class ApiTestCase(unittest.TestCase):
         ok_budget = self.client.put("/api/budget", headers=self.headers, json={"daily_budget": 180})
         self.assertEqual(ok_budget.status_code, 200)
 
+        # Unset (None) or zero daily_budget must never report is_over_budget=True even when spent_today > 0
+        from models import Expense, bangkok_today
+        with self.app.app_context():
+            db.session.add(
+                Expense(
+                    user_id=self.user_id,
+                    menu_id=self.rice_menu_id,
+                    price=50,
+                    category="rice",
+                    expense_date=bangkok_today(),
+                )
+            )
+            db.session.commit()
+
+        for unset_val in (None, 0):
+            upd_unset = self.client.put("/api/budget", headers=self.headers, json={"daily_budget": unset_val})
+            self.assertEqual(upd_unset.status_code, 200)
+            b_res = self.client.get("/api/budget", headers=self.headers)
+            self.assertEqual(b_res.status_code, 200)
+            b_data = b_res.get_json()["data"]
+            self.assertEqual(b_data["spent_today"], 50.0)
+            self.assertFalse(b_data["is_over_budget"], f"Expected is_over_budget=False for daily_budget={unset_val}")
+
+        # Positive daily_budget below spent_today reports True; above reports False
+        self.assertEqual(self.client.put("/api/budget", headers=self.headers, json={"daily_budget": 40}).status_code, 200)
+        self.assertTrue(self.client.get("/api/budget", headers=self.headers).get_json()["data"]["is_over_budget"])
+        self.assertEqual(self.client.put("/api/budget", headers=self.headers, json={"daily_budget": 180}).status_code, 200)
+        self.assertFalse(self.client.get("/api/budget", headers=self.headers).get_json()["data"]["is_over_budget"])
+
         bad_month = self.client.get("/api/monthly-budget/summary?year=2026&month=13", headers=self.headers)
         self.assertEqual(bad_month.status_code, 400)
 
@@ -424,6 +453,312 @@ class ApiTestCase(unittest.TestCase):
                 os.environ.pop("RENDER", None)
             else:
                 os.environ["RENDER"] = orig_render
+
+    def test_system_restaurants_hidden_and_guarded(self):
+        from models import Expense, SYSTEM_RESTAURANT_NAMES, bangkok_today
+
+        today = bangkok_today()
+        today_str = today.isoformat()
+
+        # Create an online order (creates/uses "สั่งของออนไลน์")
+        order_res = self.client.post(
+            "/api/orders",
+            headers=self.headers,
+            json={
+                "platform": "Shopee",
+                "store_name": "TestShop",
+                "item_name": "Notebook",
+                "price": 120,
+                "shipping_cost": 0,
+                "date": today_str,
+            },
+        )
+        self.assertEqual(order_res.status_code, 201)
+
+        # Create "Telegram Bot" system restaurant + sentinel menu + expense, plus a normal expense
+        with self.app.app_context():
+            online_rest = Restaurant.query.filter_by(name=SYSTEM_RESTAURANT_NAMES[0]).first()
+            self.assertIsNotNone(online_rest)
+            online_menu = Menu.query.filter_by(restaurant_id=online_rest.id).first()
+            self.assertIsNotNone(online_menu)
+
+            tg_rest = Restaurant.query.filter_by(name=SYSTEM_RESTAURANT_NAMES[1]).first()
+            if not tg_rest:
+                tg_rest = Restaurant(name=SYSTEM_RESTAURANT_NAMES[1])
+                db.session.add(tg_rest)
+                db.session.flush()
+            tg_menu = Menu.query.filter_by(restaurant_id=tg_rest.id).first()
+            if not tg_menu:
+                tg_menu = Menu(restaurant_id=tg_rest.id, menu_name="รายการจากแชต", price=0)
+                db.session.add(tg_menu)
+                db.session.flush()
+
+            db.session.add_all([
+                Expense(user_id=self.user_id, menu_id=tg_menu.id, price=75, category="rice", expense_date=today),
+                Expense(user_id=self.user_id, menu_id=self.rice_menu_id, price=45, category="rice", expense_date=today),
+            ])
+            db.session.commit()
+
+            online_rest_id = online_rest.id
+            online_menu_id = online_menu.id
+            tg_rest_id = tg_rest.id
+            tg_menu_id = tg_menu.id
+
+        # System restaurants must not appear in GET /api/restaurants
+        list_res = self.client.get("/api/restaurants", headers=self.headers)
+        self.assertEqual(list_res.status_code, 200)
+        rest_names = {r["name"] for r in list_res.get_json()["data"]}
+        for sys_name in SYSTEM_RESTAURANT_NAMES:
+            self.assertNotIn(sys_name, rest_names)
+
+        # Creating, renaming to, mutating, or deleting system restaurants/menus is forbidden (400/403)
+        for sys_name in (*SYSTEM_RESTAURANT_NAMES, "telegram bot"):
+            create_sys = self.client.post("/api/restaurants", headers=self.headers, json={"name": sys_name})
+            self.assertIn(create_sys.status_code, (400, 403))
+
+        for sys_rid in (online_rest_id, tg_rest_id):
+            self.assertIn(
+                self.client.put(f"/api/restaurants/{sys_rid}", headers=self.headers, json={"name": "RenameTry"}).status_code,
+                (400, 403),
+            )
+            self.assertIn(
+                self.client.delete(f"/api/restaurants/{sys_rid}", headers=self.headers).status_code,
+                (400, 403),
+            )
+            self.assertIn(
+                self.client.post(f"/api/restaurants/{sys_rid}/menus", headers=self.headers, json={"name": "Bad", "price": 10}).status_code,
+                (400, 403),
+            )
+
+        self.assertIn(
+            self.client.put(f"/api/restaurants/{self.rice_shop_id}", headers=self.headers, json={"name": "Telegram Bot"}).status_code,
+            (400, 403),
+        )
+
+        for sys_mid in (online_menu_id, tg_menu_id):
+            self.assertIn(
+                self.client.put(f"/api/menus/{sys_mid}", headers=self.headers, json={"name": "Hack", "price": 1}).status_code,
+                (400, 403),
+            )
+            self.assertIn(
+                self.client.delete(f"/api/menus/{sys_mid}", headers=self.headers).status_code,
+                (400, 403),
+            )
+
+        # System restaurants/menus must be excluded from /api/analytics/insights
+        ins_res = self.client.get("/api/analytics/insights?days=30", headers=self.headers)
+        self.assertEqual(ins_res.status_code, 200)
+        ins = ins_res.get_json()["data"]
+        top_rest_names = {r["name"] for r in ins["top_restaurants"]}
+        top_menu_rests = {m["restaurant"] for m in ins["top_menus"]}
+        for sys_name in SYSTEM_RESTAURANT_NAMES:
+            self.assertNotIn(sys_name, top_rest_names)
+            self.assertNotIn(sys_name, top_menu_rests)
+        self.assertIn("ข้าวราดแกง", top_rest_names)
+
+    def test_monthly_budget_deficit_exact_negative_values(self):
+        from models import Expense
+
+        ok_mb = self.client.put(
+            "/api/monthly-budget",
+            headers=self.headers,
+            json={
+                "year": 2026,
+                "month": 12,
+                "monthly_income": 3000,
+                "fixed_rent": 3500,
+                "fixed_internet": 500,
+            },
+        )
+        self.assertEqual(ok_mb.status_code, 200)
+
+        with self.app.app_context():
+            db.session.add(
+                Expense(
+                    user_id=self.user_id,
+                    menu_id=self.rice_menu_id,
+                    price=200,
+                    category="rice",
+                    expense_date=datetime.date(2026, 12, 10),
+                )
+            )
+            db.session.commit()
+
+        summary_res = self.client.get("/api/monthly-budget/summary?year=2026&month=12", headers=self.headers)
+        self.assertEqual(summary_res.status_code, 200)
+        data = summary_res.get_json()["data"]
+        self.assertEqual(data["total_income"], 3000.0)
+        self.assertEqual(data["total_fixed"], 4000.0)
+        self.assertEqual(data["remaining_for_variable"], 0.0)
+        self.assertEqual(data["net_after_fixed"], -1000.0)
+        self.assertEqual(data["total_spent_variable"], 200.0)
+        self.assertEqual(data["remaining_balance"], -1200.0)
+
+    def test_orders_date_parity_and_validation_limits(self):
+        # POST with order_date returns both date and order_date in GET
+        create_res = self.client.post(
+            "/api/orders",
+            headers=self.headers,
+            json={
+                "platform": "Shopee",
+                "store_name": "PaperStore",
+                "item_name": "Pen Set",
+                "price": 80,
+                "shipping_cost": 15,
+                "order_date": "2026-12-20",
+            },
+        )
+        self.assertEqual(create_res.status_code, 201)
+        oid = create_res.get_json()["data"]["id"]
+
+        list_res = self.client.get("/api/orders", headers=self.headers)
+        self.assertEqual(list_res.status_code, 200)
+        order = list_res.get_json()["data"][0]
+        self.assertEqual(order["date"], "2026-12-20")
+        self.assertEqual(order["order_date"], "2026-12-20")
+
+        # PUT accepts order_date and date
+        upd_order_date = self.client.put(
+            f"/api/orders/{oid}",
+            headers=self.headers,
+            json={"order_date": "2026-12-21"},
+        )
+        self.assertEqual(upd_order_date.status_code, 200)
+        order = self.client.get("/api/orders", headers=self.headers).get_json()["data"][0]
+        self.assertEqual(order["date"], "2026-12-21")
+        self.assertEqual(order["order_date"], "2026-12-21")
+
+        upd_date = self.client.put(
+            f"/api/orders/{oid}",
+            headers=self.headers,
+            json={"date": "2026-12-22"},
+        )
+        self.assertEqual(upd_date.status_code, 200)
+        order = self.client.get("/api/orders", headers=self.headers).get_json()["data"][0]
+        self.assertEqual(order["date"], "2026-12-22")
+        self.assertEqual(order["order_date"], "2026-12-22")
+
+        # Overlong VARCHAR inputs rejected with HTTP 400
+        base = {
+            "platform": "Shopee",
+            "store_name": "ValidStore",
+            "item_name": "ValidItem",
+            "price": 50,
+            "date": "2026-12-22",
+        }
+        overlong_cases = [
+            {"platform": "P" * 51},
+            {"store_name": "S" * 101},
+            {"item_name": "I" * 101},
+            {"tracking_number": "T" * 101},
+            {"note": "N" * 201},
+        ]
+        for override in overlong_cases:
+            r_post = self.client.post("/api/orders", headers=self.headers, json={**base, **override})
+            self.assertEqual(r_post.status_code, 400, f"POST should reject {override}")
+            r_put = self.client.put(f"/api/orders/{oid}", headers=self.headers, json=override)
+            self.assertEqual(r_put.status_code, 400, f"PUT should reject {override}")
+
+        # Invalid status, empty date string, and bool numeric values rejected with HTTP 400
+        invalid_cases = [
+            {"status": "not-a-valid-status"},
+            {"price": True},
+            {"shipping_cost": False},
+            {"date": ""},
+            {"order_date": ""},
+        ]
+        for override in invalid_cases:
+            post_payload = {**base, **override}
+            if "order_date" in override:
+                post_payload.pop("date", None)
+            r_post = self.client.post("/api/orders", headers=self.headers, json=post_payload)
+            self.assertEqual(r_post.status_code, 400, f"POST should reject {post_payload}")
+            r_put = self.client.put(f"/api/orders/{oid}", headers=self.headers, json=override)
+            self.assertEqual(r_put.status_code, 400, f"PUT should reject {override}")
+
+        # Both date and order_date empty should also return 400
+        both_empty = {**base, "date": "", "order_date": ""}
+        self.assertEqual(self.client.post("/api/orders", headers=self.headers, json=both_empty).status_code, 400)
+        self.assertEqual(self.client.put(f"/api/orders/{oid}", headers=self.headers, json={"date": "", "order_date": ""}).status_code, 400)
+
+    def test_analytics_summary_excludes_future_and_export_bangkok_thai(self):
+        from models import Expense, bangkok_today
+
+        today = bangkok_today()
+        tomorrow = today + datetime.timedelta(days=1)
+
+        with self.app.app_context():
+            db.session.add_all([
+                Expense(
+                    user_id=self.user_id,
+                    menu_id=self.rice_menu_id,
+                    price=55,
+                    category="rice",
+                    note="=SUM(A1:A2)",
+                    expense_date=today,
+                ),
+                Expense(
+                    user_id=self.user_id,
+                    menu_id=self.noodle_menu_id,
+                    price=999,
+                    category="noodle",
+                    note="future expense",
+                    expense_date=tomorrow,
+                ),
+            ])
+            db.session.commit()
+
+        summary_res = self.client.get("/api/analytics/summary", headers=self.headers)
+        self.assertEqual(summary_res.status_code, 200)
+        summary = summary_res.get_json()["data"]
+        self.assertEqual(summary["spent_today"], 55.0)
+        self.assertEqual(summary["spent_month"], 55.0)
+
+        export_res = self.client.get("/api/expenses/export", headers=self.headers)
+        self.assertEqual(export_res.status_code, 200)
+        disposition = export_res.headers.get("Content-Disposition", "")
+        self.assertIn(f"expenses-{today.isoformat()}.csv", disposition)
+        csv_text = export_res.data.decode("utf-8-sig")
+        self.assertIn("'=SUM(A1:A2)", csv_text)
+        self.assertIn("ข้าว/อาหารจานเดียว", csv_text)
+        self.assertIn("ก๋วยเตี๋ยว/เส้น", csv_text)
+
+    def test_legacy_history_export_sanitizes_csv_and_api_404_is_json(self):
+        from models import Expense, bangkok_today
+
+        with self.app.app_context():
+            evil_rest = Restaurant(name="=CMD|' /C calc'!A0")
+            db.session.add(evil_rest)
+            db.session.flush()
+            evil_menu = Menu(restaurant_id=evil_rest.id, menu_name='+HYPERLINK("http://evil")', price=10)
+            db.session.add(evil_menu)
+            db.session.flush()
+            db.session.add(
+                Expense(
+                    user_id=self.user_id,
+                    menu_id=evil_menu.id,
+                    price=10,
+                    category="อาหาร",
+                    expense_date=bangkok_today(),
+                )
+            )
+            db.session.commit()
+
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = self.user_id
+
+        legacy_export = self.client.get("/legacy/history/export")
+        self.assertEqual(legacy_export.status_code, 200)
+        csv_text = legacy_export.data.decode("utf-8-sig")
+        self.assertIn("'=CMD|' /C calc'!A0", csv_text)
+        self.assertIn("'+HYPERLINK(", csv_text)
+
+        not_found = self.client.get("/api/route-that-does-not-exist")
+        self.assertEqual(not_found.status_code, 404)
+        self.assertTrue(not_found.is_json)
+        body = not_found.get_json()
+        self.assertFalse(body["success"])
+        self.assertEqual(body["error"]["code"], "NOT_FOUND")
 
 
 if __name__ == "__main__":

@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useMonthlyBudgetStore } from '@/stores/monthlyBudget'
 import { useFormat } from '@/composables/useFormat'
 import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
+import { getBangkokYearMonth } from '@/utils/date'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 
+const route = useRoute()
+const router = useRouter()
 const monthlyBudgetStore = useMonthlyBudgetStore()
 const { formatTHB } = useFormat()
 const toast = useToast()
@@ -18,9 +22,29 @@ const THAI_MONTHS = [
   'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
 ]
 
-const now = new Date()
-const selectedYear = ref(now.getFullYear())
-const selectedMonth = ref(now.getMonth() + 1)
+function parseValidYearMonth(queryYear: unknown, queryMonth: unknown): { year: number; month: number } {
+  const yRaw = Array.isArray(queryYear) ? queryYear[0] : queryYear
+  const mRaw = Array.isArray(queryMonth) ? queryMonth[0] : queryMonth
+  const y = Number(yRaw)
+  const m = Number(mRaw)
+  if (
+    yRaw !== undefined &&
+    mRaw !== undefined &&
+    Number.isInteger(y) &&
+    y >= 1900 &&
+    y <= 2100 &&
+    Number.isInteger(m) &&
+    m >= 1 &&
+    m <= 12
+  ) {
+    return { year: y, month: m }
+  }
+  return getBangkokYearMonth()
+}
+
+const initialYM = parseValidYearMonth(route.query.year, route.query.month)
+const selectedYear = ref(initialYM.year)
+const selectedMonth = ref(initialYM.month)
 
 const form = ref({
   monthly_income: 0,
@@ -40,7 +64,7 @@ const currentMonthLabel = computed(() => {
 })
 
 const daysInSelectedMonth = computed(() => {
-  return new Date(selectedYear.value, selectedMonth.value, 0).getDate()
+  return new Date(Date.UTC(selectedYear.value, selectedMonth.value, 0)).getUTCDate()
 })
 
 const totalFixed = computed(() => {
@@ -106,12 +130,29 @@ function changeMonth(delta: number) {
     m = 12
     y -= 1
   }
+  if (y < 1900 || y > 2100) return
   selectedMonth.value = m
   selectedYear.value = y
+  void router.replace({
+    path: route.path,
+    query: { ...route.query, year: String(y), month: String(m) }
+  })
   loadMonthBudget()
 }
 
+watch(
+  () => [route.query.year, route.query.month],
+  ([qYear, qMonth]) => {
+    const next = parseValidYearMonth(qYear, qMonth)
+    if (next.year === selectedYear.value && next.month === selectedMonth.value) return
+    selectedYear.value = next.year
+    selectedMonth.value = next.month
+    loadMonthBudget()
+  }
+)
+
 async function handleSave() {
+  if (saving.value) return
   saving.value = true
   try {
     await monthlyBudgetStore.saveMonthlyBudget({
@@ -146,17 +187,16 @@ onMounted(() => {
   <div class="monthly-budget-page">
     <div class="page-header">
       <div class="header-left">
-        <div class="header-icon">
-          <i class="pi pi-calendar-plus"></i>
-        </div>
-        <div>
-          <h1 class="page-title">งบประมาณรายเดือน</h1>
-          <p class="page-sub">วางแผนรายรับและค่าใช้จ่ายคงที่ประจำเดือน</p>
-        </div>
+        <span class="editorial-eyebrow">วางแผนรายเดือน</span>
+        <h1 class="page-title">งบประมาณรายเดือน</h1>
+        <p class="page-sub">วางแผนรายรับและค่าใช้จ่ายคงที่ประจำเดือน</p>
       </div>
 
-      <router-link to="/monthly-budget/summary" class="summary-link">
-        <i class="pi pi-chart-pie"></i>
+      <router-link
+        :to="{ path: '/monthly-budget/summary', query: { year: selectedYear, month: selectedMonth } }"
+        class="summary-link"
+      >
+        <i class="pi pi-chart-pie" aria-hidden="true"></i>
         ดูสรุปเดือนนี้
       </router-link>
     </div>
@@ -164,16 +204,16 @@ onMounted(() => {
     <!-- Month Switcher -->
     <div class="month-switcher">
       <button type="button" class="nav-arrow" aria-label="เดือนก่อนหน้า" @click="changeMonth(-1)">
-        <i class="pi pi-chevron-left"></i>
+        <i class="pi pi-chevron-left" aria-hidden="true"></i>
       </button>
       <span class="month-label">{{ currentMonthLabel }}</span>
       <button type="button" class="nav-arrow" aria-label="เดือนถัดไป" @click="changeMonth(1)">
-        <i class="pi pi-chevron-right"></i>
+        <i class="pi pi-chevron-right" aria-hidden="true"></i>
       </button>
     </div>
 
-    <div v-if="monthlyBudgetStore.error" class="error-banner">
-      <i class="pi pi-exclamation-triangle"></i>
+    <div v-if="monthlyBudgetStore.error" class="error-banner" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
       <span class="flex-1">{{ monthlyBudgetStore.error }}</span>
       <Button label="ลองใหม่" size="small" outlined @click="loadMonthBudget" />
     </div>
@@ -182,17 +222,17 @@ onMounted(() => {
 
     <template v-else>
       <!-- Live Calculation Preview -->
-      <div class="preview-card">
+      <div class="preview-card stagger-enter" style="--stagger: 0">
         <div class="preview-row">
           <div class="preview-item">
             <span class="p-label">รายรับเดือนนี้</span>
-            <strong class="p-val">{{ formatTHB(form.monthly_income || 0) }}</strong>
+            <strong class="p-val tabular-nums">{{ formatTHB(form.monthly_income || 0) }}</strong>
           </div>
           <div class="preview-item">
             <span class="p-label">ค่าใช้จ่ายคงที่</span>
-            <strong class="p-val text-coral">- {{ formatTHB(totalFixed) }}</strong>
+            <strong class="p-val text-coral tabular-nums">- {{ formatTHB(totalFixed) }}</strong>
           </div>
-          <div class="preview-item highlight">
+          <div class="preview-item highlight" :class="{ 'is-deficit': remainingForVariable < 0 }">
             <span class="p-label">งบกินอยู่คงเหลือ</span>
             <strong class="p-val tabular-nums" :class="remainingForVariable < 0 ? 'text-coral' : 'text-emerald'">
               {{ formatTHB(animatedRemainingForVariable) }}
@@ -209,7 +249,7 @@ onMounted(() => {
       </div>
 
       <!-- Form -->
-      <form class="budget-form" @submit.prevent="handleSave">
+      <form class="budget-form stagger-enter" style="--stagger: 1" @submit.prevent="handleSave">
         <div class="form-section">
           <h2 class="section-title">1. รายรับประจำเดือน</h2>
           <div class="field">
@@ -255,10 +295,14 @@ onMounted(() => {
           </div>
 
           <div class="field mt-note">
-            <label for="fixed-other-note">หมายเหตุค่าใช้จ่ายอื่นๆ (ถ้ามี)</label>
+            <div class="label-row">
+              <label for="fixed-other-note">หมายเหตุค่าใช้จ่ายอื่นๆ (ถ้ามี)</label>
+              <span class="char-count tabular-nums">{{ (form.fixed_other_note || '').length }}/200</span>
+            </div>
             <InputText
               id="fixed-other-note"
               v-model="form.fixed_other_note"
+              maxlength="200"
               placeholder="เช่น ค่าเดินทางรายเดือน, ค่าฟิตเนส"
               fluid
             />
@@ -290,40 +334,27 @@ onMounted(() => {
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
   gap: 0.75rem;
 }
 
 .header-left {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.header-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--border-radius-sm);
-  background: var(--primary-light);
-  color: var(--primary-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.25rem;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .page-title {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 700;
+  font-size: 1.45rem;
+  font-weight: 800;
   color: var(--primary-color);
 }
 
 .page-sub {
-  margin: 0.15rem 0 0;
-  font-size: 0.825rem;
+  margin: 0.1rem 0 0;
+  font-size: 0.85rem;
   color: var(--text-muted);
 }
 
@@ -331,7 +362,8 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.5rem 0.9rem;
+  padding: 0.55rem 0.95rem;
+  min-height: 44px;
   border-radius: var(--border-radius);
   border: 1px solid var(--primary-color);
   color: var(--primary-color);
@@ -339,10 +371,15 @@ onMounted(() => {
   font-size: 0.85rem;
   font-weight: 600;
   background: var(--surface-card);
+  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 110ms) var(--ease-out-quart);
 }
 
 .summary-link:hover {
   background: var(--primary-light);
+}
+
+.summary-link:active {
+  transform: scale(0.985);
 }
 
 .month-switcher {
@@ -356,8 +393,8 @@ onMounted(() => {
 }
 
 .nav-arrow {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--border-radius-sm);
   border: 1px solid var(--surface-border);
   background: var(--surface-ground);
@@ -366,11 +403,16 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), transform var(--duration-instant, 110ms) var(--ease-out-quart);
 }
 
 .nav-arrow:hover {
   background: var(--primary-light);
   border-color: var(--primary-color);
+}
+
+.nav-arrow:active {
+  transform: scale(0.95);
 }
 
 .month-label {
@@ -388,6 +430,7 @@ onMounted(() => {
   background: var(--warning-coral-light);
   border: 1px solid #fecaca;
   color: var(--warning-coral);
+  flex-wrap: wrap;
 }
 
 .preview-card {
@@ -424,7 +467,12 @@ onMounted(() => {
 
 .preview-item.highlight {
   background: var(--primary-light);
-  border: 1px solid rgba(27, 77, 62, 0.2);
+  border: 1px solid rgba(22, 62, 50, 0.18);
+}
+
+.preview-item.highlight.is-deficit {
+  background: var(--warning-coral-light);
+  border-color: #fecaca;
 }
 
 .p-label {
@@ -444,6 +492,18 @@ onMounted(() => {
 
 .text-coral {
   color: var(--warning-coral);
+}
+
+.label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.char-count {
+  font-size: 0.75rem;
+  color: var(--text-light);
 }
 
 .daily-suggestion {

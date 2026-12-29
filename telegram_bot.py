@@ -5,6 +5,7 @@ The bot only accepts private chats and links each chat using a one-time code
 generated from the user's Profile page (never share your password in chat!).
 """
 import json
+import math
 import os
 import re
 import time
@@ -22,6 +23,7 @@ from models import (
     Expense,
     Menu,
     Restaurant,
+    SYSTEM_RESTAURANT_NAMES,
     TelegramLink,
     TelegramLinkCode,
     bangkok_today,
@@ -58,9 +60,10 @@ def reply(chat_id, text):
 
 
 def default_menu():
-    restaurant = Restaurant.query.filter_by(name="Telegram Bot").first()
+    restaurant_name = SYSTEM_RESTAURANT_NAMES[1]
+    restaurant = Restaurant.query.filter_by(name=restaurant_name).first()
     if not restaurant:
-        restaurant = Restaurant(name="Telegram Bot")
+        restaurant = Restaurant(name=restaurant_name)
         db.session.add(restaurant)
         db.session.flush()
     menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name="บันทึกผ่าน Telegram").first()
@@ -100,11 +103,13 @@ def _link_with_code(chat_id, code_raw):
         return
 
     existing = TelegramLink.query.filter_by(chat_id=chat_id).first()
+    old_link = TelegramLink.query.filter_by(user_id=entry.user_id).first()
     if existing:
         db.session.delete(existing)
-    old_link = TelegramLink.query.filter_by(user_id=entry.user_id).first()
-    if old_link:
+    if old_link and (not existing or old_link.id != existing.id):
         db.session.delete(old_link)
+    if existing or old_link:
+        db.session.flush()
 
     entry.used_at = utc_now()
     db.session.add(TelegramLink(user_id=entry.user_id, chat_id=chat_id))
@@ -207,8 +212,9 @@ def handle_message(message):
         reply(chat_id, "รูปแบบไม่ถูกต้อง ลองส่ง: ข้าวมันไก่ 50")
         return
     note, amount = match.groups()
+    note = note.strip()[:200]
     amount = float(amount)
-    if amount <= 0:
+    if not math.isfinite(amount) or amount <= 0:
         reply(chat_id, "ราคาต้องมากกว่า 0 บาท")
         return
     menu = default_menu()
@@ -239,9 +245,16 @@ def main():
                 offset = update["update_id"] + 1
                 if "message" in update:
                     with app.app_context():
-                        handle_message(update["message"])
-        except (URLError, RuntimeError, OSError) as error:
+                        try:
+                            handle_message(update["message"])
+                        except Exception as error:
+                            db.session.rollback()
+                            print(f"Telegram message error: {error}")
+        except (URLError, RuntimeError, OSError, json.JSONDecodeError, ValueError) as error:
             print(f"Telegram error: {error}; retrying in 5 seconds")
+            time.sleep(5)
+        except Exception as error:
+            print(f"Unexpected Telegram polling error: {error}; retrying in 5 seconds")
             time.sleep(5)
 
 

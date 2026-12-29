@@ -8,18 +8,28 @@ export const useBudgetStore = defineStore('budget', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
+  let summarySeq = 0
+
   async function fetchBudgetSummary() {
+    const seq = ++summarySeq
     loading.value = true
     error.value = null
     try {
       const res = await budgetApi.getSummary()
-      summary.value = res.data.data ?? null
-      return summary.value
+      const data = res.data.data ?? null
+      if (seq === summarySeq) {
+        summary.value = data
+      }
+      return data
     } catch (err: any) {
-      error.value = err.response?.data?.error?.message || 'โหลดข้อมูลงบประมาณไม่สำเร็จ'
+      if (seq === summarySeq) {
+        error.value = err.response?.data?.error?.message || 'โหลดข้อมูลงบประมาณไม่สำเร็จ'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (seq === summarySeq) {
+        loading.value = false
+      }
     }
   }
 
@@ -30,11 +40,19 @@ export const useBudgetStore = defineStore('budget', () => {
     await fetchBudgetSummary()
   }
 
+  function resetState() {
+    summarySeq++
+    summary.value = null
+    loading.value = false
+    error.value = null
+  }
+
   return {
     summary,
     loading,
     error,
     fetchBudgetSummary,
-    updateBudget
+    updateBudget,
+    resetState,
   }
 })

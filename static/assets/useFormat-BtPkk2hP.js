@@ -1,0 +1,1 @@
+import{a as e,c as t,i as n,n as r,o as i,r as a,s as o,t as s}from"./date-DJlTXYLd.js";function c(){return{formatTHB:t,formatNumberTH:o,formatDateTH:a,formatDateShortTH:r,formatDateInput:s,getBangkokTodayStr:e,getBangkokYearMonth:i,getBangkokHour:n}}export{c as t};

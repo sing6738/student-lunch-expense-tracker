@@ -1,23 +1,39 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { RouterView } from 'vue-router'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
 import AppHeader from '@/components/common/AppHeader.vue'
 import AppFooter from '@/components/common/AppFooter.vue'
 import MobileNavBar from '@/components/common/MobileNavBar.vue'
-import { useOffline, getOfflineQueueCount } from '@/composables/useOffline'
+import { getTokenUserId } from '@/api/client'
+import { useOffline } from '@/composables/useOffline'
 import { useAuthStore } from '@/stores/auth'
 import { useExpensesStore } from '@/stores/expenses'
 
 const authStore = useAuthStore()
 const expensesStore = useExpensesStore()
 
-useOffline(async () => {
-  if (!authStore.isAuthenticated) {
-    return { synced: 0, remaining: await getOfflineQueueCount() }
+useOffline(
+  async () => {
+    if (!authStore.isAuthenticated) {
+      return { synced: 0, remaining: 0, dropped: 0 }
+    }
+    return expensesStore.syncQueue()
+  },
+  {
+    getUserId: () => authStore.user?.id ?? getTokenUserId(authStore.token),
   }
-  return expensesStore.syncQueue()
-})
+)
+
+watch(
+  () => [authStore.isAuthenticated, authStore.user?.id] as const,
+  ([authed]) => {
+    if (authed && typeof navigator !== 'undefined' && navigator.onLine) {
+      void expensesStore.syncQueue().catch(() => {})
+    }
+  }
+)
 </script>
 
 <template>

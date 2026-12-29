@@ -16,7 +16,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   snack: '#9A5B25',
   drink: '#1D6FA5',
   fruit: '#2E7D4F',
-  online: '#7C3AED',
+  online: '#8C5B10',
   other: '#52605B',
 }
 
@@ -103,3 +103,14 @@ export const ORDER_STATUSES = [
   { value: 'delivered', label: 'ส่งถึงแล้ว', color: 'success' },
   { value: 'cancelled', label: 'ยกเลิก', color: 'danger' },
 ]
+
+export const SYSTEM_RESTAURANT_NAMES = ['สั่งของออนไลน์', 'Telegram Bot'] as const
+
+const SYSTEM_RESTAURANT_NAMES_LOWER = new Set(
+  SYSTEM_RESTAURANT_NAMES.map((name) => name.toLowerCase())
+)
+
+export function isSystemRestaurantName(name?: string | null): boolean {
+  return SYSTEM_RESTAURANT_NAMES_LOWER.has((name ?? '').trim().toLowerCase())
+}
+

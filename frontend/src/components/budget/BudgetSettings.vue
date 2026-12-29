@@ -8,7 +8,7 @@ import { useToast } from 'primevue/usetoast'
 const budgetStore = useBudgetStore()
 const toast = useToast()
 
-const dailyBudget = ref<number>(budgetStore.summary?.daily_budget ?? 0)
+const dailyBudget = ref<number | null>(budgetStore.summary?.daily_budget ?? 0)
 const saving = ref(false)
 
 const PRESETS = [50, 60, 80, 100, 120, 150]
@@ -24,7 +24,8 @@ watch(
 )
 
 async function saveBudget() {
-  if (dailyBudget.value === null || dailyBudget.value < 0) {
+  if (saving.value) return
+  if (dailyBudget.value === null || !Number.isFinite(dailyBudget.value) || dailyBudget.value < 0) {
     toast.add({
       severity: 'warn',
       summary: 'ข้อมูลไม่ถูกต้อง',
@@ -59,24 +60,21 @@ async function saveBudget() {
 <template>
   <div class="budget-settings">
     <div class="settings-header">
-      <div class="icon-badge">
-        <i class="pi pi-sliders-h"></i>
-      </div>
-      <div>
-        <h3 class="settings-title">ตั้งค่างบประมาณรายวัน</h3>
-        <p class="settings-sub">กำหนดเป้าหมายค่าอาหารและเครื่องดื่มต่อวัน</p>
-      </div>
+      <span class="editorial-eyebrow">ปรับเป้าหมาย</span>
+      <h3 class="settings-title">ตั้งค่างบประมาณรายวัน</h3>
+      <p class="settings-sub">กำหนดเป้าหมายค่าอาหารและเครื่องดื่มต่อวัน</p>
     </div>
 
     <div class="presets-section">
-      <span class="presets-label">เลือกด่วน:</span>
+      <span class="presets-label">เลือกด่วน</span>
       <div class="presets-row">
         <button
           v-for="amount in PRESETS"
           :key="amount"
           type="button"
-          class="preset-chip"
+          class="preset-chip tabular-nums"
           :class="{ active: dailyBudget === amount }"
+          :aria-pressed="dailyBudget === amount"
           @click="dailyBudget = amount"
         >
           ฿{{ amount }}
@@ -120,21 +118,8 @@ async function saveBudget() {
 
 .settings-header {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.icon-badge {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--border-radius-sm);
-  background: var(--primary-light);
-  color: var(--primary-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.1rem;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .settings-title {
@@ -145,7 +130,7 @@ async function saveBudget() {
 }
 
 .settings-sub {
-  margin: 0.15rem 0 0;
+  margin: 0.1rem 0 0;
   font-size: 0.8rem;
   color: var(--text-muted);
 }
@@ -179,12 +164,16 @@ async function saveBudget() {
   font-size: 0.825rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 90ms) var(--ease-out-quart);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 110ms) var(--ease-out-quart);
 }
 
 .preset-chip:hover {
   border-color: var(--primary-color);
   background: var(--primary-light);
+}
+
+.preset-chip:active {
+  transform: scale(0.96);
 }
 
 .preset-chip.active {

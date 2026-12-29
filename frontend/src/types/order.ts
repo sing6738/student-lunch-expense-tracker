@@ -7,6 +7,7 @@ export interface OnlineOrder {
   shipping_cost: number;
   status: string;
   order_date: string;
+  date?: string;
   tracking_number?: string;
   note?: string;
 }

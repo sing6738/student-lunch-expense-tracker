@@ -122,6 +122,85 @@ class TelegramBotTestCase(unittest.TestCase):
         after_unlink = self._send("/today")
         self.assertIn("เชื่อมบัญชีก่อน", after_unlink[0][1])
 
+    def test_relink_same_row_and_cross_chat_without_integrity_error(self):
+        with self.app.app_context():
+            other_user = User(username="tguser2", email="tguser2@example.com", daily_budget=120.0)
+            other_user.set_password("secret123")
+            db.session.add(other_user)
+            db.session.flush()
+            other_user_id = other_user.id
+
+            db.session.add_all([
+                TelegramLinkCode(
+                    user_id=self.user_id,
+                    code="LINK01",
+                    expires_at=utc_now() + datetime.timedelta(minutes=10),
+                ),
+                TelegramLinkCode(
+                    user_id=self.user_id,
+                    code="LINK02",
+                    expires_at=utc_now() + datetime.timedelta(minutes=10),
+                ),
+                TelegramLinkCode(
+                    user_id=self.user_id,
+                    code="LINK03",
+                    expires_at=utc_now() + datetime.timedelta(minutes=10),
+                ),
+                TelegramLinkCode(
+                    user_id=other_user_id,
+                    code="LINK04",
+                    expires_at=utc_now() + datetime.timedelta(minutes=10),
+                ),
+            ])
+            db.session.commit()
+
+        # Initial link: user 1 <-> chat 1001
+        r1 = self._send("/link LINK01", chat_id=1001)
+        self.assertIn("สำเร็จ", r1[0][1])
+
+        # Same-row re-link: user 1 <-> chat 1001 again
+        r2 = self._send("/link LINK02", chat_id=1001)
+        self.assertIn("สำเร็จ", r2[0][1])
+        with self.app.app_context():
+            links = TelegramLink.query.filter_by(user_id=self.user_id).all()
+            self.assertEqual(len(links), 1)
+            self.assertEqual(links[0].chat_id, 1001)
+
+        # Cross-chat re-link: user 1 moves from chat 1001 -> chat 2002
+        r3 = self._send("/link LINK03", chat_id=2002)
+        self.assertIn("สำเร็จ", r3[0][1])
+        with self.app.app_context():
+            links = TelegramLink.query.filter_by(user_id=self.user_id).all()
+            self.assertEqual(len(links), 1)
+            self.assertEqual(links[0].chat_id, 2002)
+            self.assertIsNone(TelegramLink.query.filter_by(chat_id=1001).first())
+
+        # Cross-user re-link onto an already-linked chat (chat 2002 switches user 1 -> user 2)
+        r4 = self._send("/link LINK04", chat_id=2002)
+        self.assertIn("สำเร็จ", r4[0][1])
+        with self.app.app_context():
+            link = TelegramLink.query.filter_by(chat_id=2002).first()
+            self.assertIsNotNone(link)
+            self.assertEqual(link.user_id, other_user_id)
+            self.assertIsNone(TelegramLink.query.filter_by(user_id=self.user_id).first())
+
+    def test_truncates_note_longer_than_200_chars(self):
+        with self.app.app_context():
+            db.session.add(TelegramLink(user_id=self.user_id, chat_id=3003))
+            db.session.commit()
+
+        long_note = "ข้าวกะเพรา" + ("พ" * 240)
+        reply_msgs = self._send(f"{long_note} 65", chat_id=3003)
+        self.assertIn("บันทึก", reply_msgs[0][1])
+        self.assertIn("65.00 บาท", reply_msgs[0][1])
+
+        with self.app.app_context():
+            exp = Expense.query.filter_by(user_id=self.user_id).first()
+            self.assertIsNotNone(exp)
+            self.assertEqual(len(exp.note), 200)
+            self.assertEqual(exp.note, long_note[:200])
+            self.assertEqual(exp.price, 65.0)
+
 
 if __name__ == "__main__":
     unittest.main()

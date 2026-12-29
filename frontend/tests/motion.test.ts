@@ -185,4 +185,164 @@ describe('web motion & GPU smoothness invariants (source + production bundle)', 
       )
     }
   })
+
+  it('places contain: layout paint inside .mobile-nav-backdrop and NOT on .mobile-nav-bar so .nav-fab is unclipped', () => {
+    const mobileNav = fs.readFileSync(
+      path.join(srcDir, 'components/common/MobileNavBar.vue'),
+      'utf8'
+    )
+    const styleMatch = /<style[^>]*>([\s\S]*?)<\/style>/.exec(mobileNav)
+    assert.ok(styleMatch, 'Expected <style> block in MobileNavBar.vue')
+
+    const root = postcss.parse(styleMatch[1])
+    let backdropHasContain = false
+    let navBarHasContain = false
+
+    root.walkRules((rule: any) => {
+      const sel = rule.selector.trim()
+      if (sel === '.mobile-nav-backdrop') {
+        rule.walkDecls('contain', (decl: any) => {
+          if (/layout\s+paint/.test(decl.value)) backdropHasContain = true
+        })
+      }
+      if (sel === '.mobile-nav-bar') {
+        rule.walkDecls('contain', (decl: any) => {
+          if (/layout\s+paint/.test(decl.value)) navBarHasContain = true
+        })
+      }
+    })
+
+    assert.ok(backdropHasContain, 'Expected .mobile-nav-backdrop to declare contain: layout paint')
+    assert.equal(navBarHasContain, false, 'Expected .mobile-nav-bar NOT to declare contain: layout paint (would clip .nav-fab)')
+  })
+
+  it('contains zero raw emoji characters across frontend/src/**/*.vue', () => {
+    const vueFiles = collectFiles(srcDir, ['.vue'])
+    const emojiRe = /\p{Extended_Pictographic}/gu
+    const offenders: string[] = []
+
+    for (const file of vueFiles) {
+      const content = fs.readFileSync(file, 'utf8')
+      const matches = content.match(emojiRe)
+      if (matches && matches.length > 0) {
+        offenders.push(`${path.relative(srcDir, file)}: ${[...new Set(matches)].join(' ')}`)
+      }
+    }
+
+    assert.deepEqual(
+      offenders,
+      [],
+      `Found raw emoji characters in Vue sources: ${offenders.join('; ')}`
+    )
+  })
+
+  it('uses GPU-only opacity + translate3d for .page-transition-* in main.css without filter: blur(', () => {
+    const mainCss = fs.readFileSync(path.join(srcDir, 'styles/main.css'), 'utf8')
+    const root = postcss.parse(mainCss)
+    const transitionRules: string[] = []
+    let hasOpacity = false
+    let hasTranslate3d = false
+
+    root.walkRules((rule: any) => {
+      if (!rule.selector.includes('.page-transition-')) return
+      transitionRules.push(rule.selector)
+      rule.walkDecls((decl: any) => {
+        if (decl.prop === 'filter' && /blur\(/i.test(decl.value)) {
+          assert.fail(`Unexpected filter: blur() in ${rule.selector}: ${decl.value}`)
+        }
+        if (decl.prop === 'opacity') hasOpacity = true
+        if (decl.prop === 'transform' && /translate3d\(/i.test(decl.value)) hasTranslate3d = true
+      })
+    })
+
+    assert.ok(transitionRules.length >= 4, 'Expected .page-transition-* rules in main.css')
+    assert.ok(hasOpacity, 'Expected opacity in .page-transition-* rules')
+    assert.ok(hasTranslate3d, 'Expected translate3d() in .page-transition-* rules')
+  })
+
+  it('simulates Workbox 7.4 RegExpRoute matching for same-origin API caching and auth/cross-origin exclusions', () => {
+    const viteConfig = fs.readFileSync(path.resolve(__dirname, '../vite.config.ts'), 'utf8')
+    const match = /urlPattern:\s*(\/.+\/[gimsuy]*)/.exec(viteConfig)
+    assert.ok(match, 'Expected Workbox urlPattern regex in vite.config.ts')
+
+    const literal = match[1]
+    const lastSlash = literal.lastIndexOf('/')
+    const pattern = new RegExp(literal.slice(1, lastSlash), literal.slice(lastSlash + 1))
+
+    // Exact Workbox 7.4 RegExpRoute match semantics
+    const origin = 'https://lunch.example.com'
+    const matchesRoute = (rawUrl: string): boolean => {
+      const url = new URL(rawUrl, origin)
+      const result = pattern.exec(url.href)
+      return Boolean(result && (url.origin === origin || result.index === 0))
+    }
+
+    // Should cache same-origin data endpoints
+    assert.equal(matchesRoute('https://lunch.example.com/api/expenses'), true)
+    assert.equal(matchesRoute('https://lunch.example.com/api/expenses?page=1'), true)
+    assert.equal(matchesRoute('https://lunch.example.com/api/restaurants'), true)
+    assert.equal(matchesRoute('https://lunch.example.com/api/analytics/summary'), true)
+    assert.equal(matchesRoute('/api/expenses'), true)
+
+    // Should skip auth, profile, export, non-root /api, and cross-origin URLs
+    assert.equal(matchesRoute('https://lunch.example.com/api/auth/login'), false)
+    assert.equal(matchesRoute('https://lunch.example.com/api/auth/me'), false)
+    assert.equal(matchesRoute('https://lunch.example.com/api/auth/refresh'), false)
+    assert.equal(matchesRoute('https://lunch.example.com/api/profile'), false)
+    assert.equal(matchesRoute('https://lunch.example.com/api/profile/telegram-status'), false)
+    assert.equal(matchesRoute('https://lunch.example.com/api/expenses/export'), false)
+    assert.equal(matchesRoute('https://lunch.example.com/other/api/expenses'), false)
+    assert.equal(matchesRoute('https://evil.example.com/api/expenses'), false)
+  })
+
+  it('contains zero Tailwind violet/purple/indigo/fuchsia hex accents across frontend/src/**', () => {
+    const sourceFiles = collectFiles(srcDir, ['.ts', '.vue', '.css'])
+    const forbiddenHexRe =
+      /#(?:7c3aed|8b5cf6|6d28d9|5b21b6|4c1d95|a855f7|9333ea|7e22ce|6b21a8|c084fc|ddd6fe|ede9fe|f5f3ff|6366f1|4f46e5|d946ef|c026d3|a21caf|a78bfa|e9d5ff|f3e8ff|818cf8|c4b5fd)\b/gi
+    const offenders: string[] = []
+
+    for (const file of sourceFiles) {
+      const content = fs.readFileSync(file, 'utf8')
+      const matches = content.match(forbiddenHexRe)
+      if (matches && matches.length > 0) {
+        offenders.push(`${path.relative(srcDir, file)}: ${[...new Set(matches)].join(', ')}`)
+      }
+    }
+
+    assert.deepEqual(
+      offenders,
+      [],
+      `Found forbidden violet/purple hex colors in frontend/src: ${offenders.join('; ')}`
+    )
+  })
+
+  it('wires HistoryView -> ExpenseList -> ExpenseCard edit/delete via Vue emits without colliding onEdit/onDelete props', () => {
+    const historyView = fs.readFileSync(path.join(srcDir, 'views/HistoryView.vue'), 'utf8')
+    const expenseList = fs.readFileSync(
+      path.join(srcDir, 'components/expense/ExpenseList.vue'),
+      'utf8'
+    )
+    const expenseCard = fs.readFileSync(
+      path.join(srcDir, 'components/expense/ExpenseCard.vue'),
+      'utf8'
+    )
+
+    // HistoryView must bind @edit / @delete on <ExpenseList> and never pass :on-edit / :on-delete
+    const listTag = /<ExpenseList\b[\s\S]*?\/>/.exec(historyView)?.[0]
+    assert.ok(listTag, 'Expected <ExpenseList ... /> in HistoryView.vue')
+    assert.match(listTag, /@edit="handleEdit"/, 'Expected @edit="handleEdit" on <ExpenseList>')
+    assert.match(listTag, /@delete="handleDelete"/, 'Expected @delete="handleDelete" on <ExpenseList>')
+    assert.doesNotMatch(listTag, /:on-(?:edit|delete)=/, 'Forbidden :on-edit/:on-delete prop binding on <ExpenseList>')
+
+    // ExpenseList must forward @edit/@delete via emit and declare no colliding onEdit/onDelete props
+    assert.doesNotMatch(expenseList, /\bonEdit\??\s*:|\bonDelete\??\s*:/, 'ExpenseList must not declare colliding onEdit/onDelete props')
+    assert.doesNotMatch(expenseList, /:on-(?:edit|delete)=/, 'ExpenseList must not bind :on-edit/:on-delete onto <ExpenseCard>')
+    assert.match(expenseList, /@edit="emit\('edit',\s*\$event\)"/, 'Expected ExpenseList to forward @edit via emit')
+    assert.match(expenseList, /@delete="emit\('delete',\s*\$event\)"/, 'Expected ExpenseList to forward @delete via emit')
+
+    // ExpenseCard must emit edit/delete and declare no colliding onEdit/onDelete props
+    assert.doesNotMatch(expenseCard, /\bonEdit\??\s*:|\bonDelete\??\s*:/, 'ExpenseCard must not declare colliding onEdit/onDelete props')
+    assert.match(expenseCard, /emit\('edit',\s*props\.expense\)/, 'Expected ExpenseCard to emit edit')
+    assert.match(expenseCard, /emit\('delete',\s*props\.expense\)/, 'Expected ExpenseCard to emit delete')
+  })
 })

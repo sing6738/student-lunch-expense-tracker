@@ -9,20 +9,39 @@ export const useMonthlyBudgetStore = defineStore('monthlyBudget', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
+  let budgetSeq = 0
+  let summarySeq = 0
+  let budgetPending = false
+  let summaryPending = false
+
+  function updateLoading() {
+    loading.value = budgetPending || summaryPending
+  }
+
   // year/month default to the current month on the backend when omitted,
   // so callers can just do fetchMonthlyBudget() for "this month".
   async function fetchMonthlyBudget(year?: number, month?: number) {
-    loading.value = true
+    const seq = ++budgetSeq
+    budgetPending = true
+    updateLoading()
     error.value = null
     try {
       const res = await monthlyBudgetApi.get(year, month)
-      current.value = res.data.data ?? null
-      return current.value
+      const data = res.data.data ?? null
+      if (seq === budgetSeq) {
+        current.value = data
+      }
+      return data
     } catch (err: any) {
-      error.value = err.response?.data?.error?.message || 'โหลดงบประมาณรายเดือนไม่สำเร็จ'
+      if (seq === budgetSeq) {
+        error.value = err.response?.data?.error?.message || 'โหลดงบประมาณรายเดือนไม่สำเร็จ'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (seq === budgetSeq) {
+        budgetPending = false
+        updateLoading()
+      }
     }
   }
 
@@ -37,22 +56,45 @@ export const useMonthlyBudgetStore = defineStore('monthlyBudget', () => {
   // that month yet — the backend returns 404 in that case, which is a
   // normal "not configured" state here, not an error to surface.
   async function fetchSummary(year?: number, month?: number) {
-    loading.value = true
+    const seq = ++summarySeq
+    summaryPending = true
+    updateLoading()
     error.value = null
     try {
       const res = await monthlyBudgetApi.getSummary(year, month)
-      summary.value = res.data.data ?? null
-      return summary.value
+      const data = res.data.data ?? null
+      if (seq === summarySeq) {
+        summary.value = data
+      }
+      return data
     } catch (err: any) {
       if (err.response?.status === 404) {
-        summary.value = null
+        if (seq === summarySeq) {
+          summary.value = null
+        }
         return null
       }
-      error.value = err.response?.data?.error?.message || 'โหลดสรุปงบประมาณไม่สำเร็จ'
+      if (seq === summarySeq) {
+        error.value = err.response?.data?.error?.message || 'โหลดสรุปงบประมาณไม่สำเร็จ'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (seq === summarySeq) {
+        summaryPending = false
+        updateLoading()
+      }
     }
+  }
+
+  function resetState() {
+    budgetSeq++
+    summarySeq++
+    budgetPending = false
+    summaryPending = false
+    current.value = null
+    summary.value = null
+    loading.value = false
+    error.value = null
   }
 
   return {
@@ -62,6 +104,7 @@ export const useMonthlyBudgetStore = defineStore('monthlyBudget', () => {
     error,
     fetchMonthlyBudget,
     saveMonthlyBudget,
-    fetchSummary
+    fetchSummary,
+    resetState,
   }
 })

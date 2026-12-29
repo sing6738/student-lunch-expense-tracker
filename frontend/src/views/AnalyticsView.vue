@@ -2,7 +2,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { useAnalyticsStore } from '@/stores/analytics'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import { getCategoryMeta } from '@/utils/constants'
+import { getBangkokYearMonth } from '@/utils/date'
 import ExpenseChart from '@/components/analytics/ExpenseChart.vue'
 import CategoryChart from '@/components/analytics/CategoryChart.vue'
 import CalendarHeatmap from '@/components/analytics/CalendarHeatmap.vue'
@@ -23,10 +25,10 @@ const rangeOptions: { key: RangeKey; label: string }[] = [
 ]
 
 function buildRangeParams(key: RangeKey) {
-  const now = new Date()
   if (key === '7d') return { days: 7 }
   if (key === '30d') return { days: 30 }
-  return { year: now.getFullYear(), month: now.getMonth() + 1 }
+  const { year, month } = getBangkokYearMonth()
+  return { year, month }
 }
 
 async function loadData(key: RangeKey = selectedRange.value) {
@@ -71,6 +73,18 @@ const averagePerDay = computed(() => {
   return Math.round(total / amounts.length)
 })
 
+const animatedSpentToday = useAnimatedNumber(() => analyticsStore.summary?.spent_today ?? 0, {
+  duration: 400
+})
+const animatedSpentMonth = useAnimatedNumber(() => analyticsStore.summary?.spent_month ?? 0, {
+  duration: 420
+})
+const animatedAvgPerDay = useAnimatedNumber(averagePerDay, { duration: 400 })
+const animatedTotalExpenses = useAnimatedNumber(
+  () => analyticsStore.summary?.total_expenses ?? 0,
+  { duration: 380 }
+)
+
 const momChangeText = computed(() => {
   const pct = analyticsStore.insights?.mom_change_percent
   if (pct === null || pct === undefined) return 'ยังไม่มีข้อมูลเดือนก่อน'
@@ -90,23 +104,21 @@ const momChangeClass = computed(() => {
   <div class="analytics-page">
     <div class="page-header">
       <div class="header-title-wrap">
-        <div class="header-icon">
-          <i class="pi pi-chart-bar"></i>
-        </div>
-        <div>
-          <h1 class="page-title">วิเคราะห์รายจ่าย</h1>
-          <p class="page-sub">ภาพรวมพฤติกรรมการใช้จ่ายค่าอาหารและเครื่องดื่ม</p>
-        </div>
+        <span class="editorial-eyebrow">ภาพรวมและสถิติ</span>
+        <h1 class="page-title">วิเคราะห์รายจ่าย</h1>
+        <p class="page-sub">พฤติกรรมการใช้จ่ายค่าอาหารและเครื่องดื่มของคุณ</p>
       </div>
 
       <div class="header-controls">
-        <div class="range-pills" role="tablist" aria-label="ช่วงเวลาวิเคราะห์">
+        <div class="segmented-control" role="tablist" aria-label="ช่วงเวลาวิเคราะห์">
           <button
             v-for="opt in rangeOptions"
             :key="opt.key"
             type="button"
-            class="range-pill"
-            :class="{ active: selectedRange === opt.key }"
+            role="tab"
+            class="segmented-btn"
+            :class="{ 'is-active': selectedRange === opt.key }"
+            :aria-selected="selectedRange === opt.key"
             @click="loadData(opt.key)"
           >
             {{ opt.label }}
@@ -124,8 +136,8 @@ const momChangeClass = computed(() => {
     </div>
 
     <!-- Error State -->
-    <div v-if="analyticsStore.error" class="error-banner">
-      <i class="pi pi-exclamation-triangle"></i>
+    <div v-if="analyticsStore.error" class="error-banner" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
       <div class="error-text">
         <strong>ไม่สามารถโหลดข้อมูลวิเคราะห์ได้</strong>
         <span>{{ analyticsStore.error }}</span>
@@ -143,7 +155,7 @@ const momChangeClass = computed(() => {
         <div class="kpi-card">
           <span class="kpi-label">ใช้จ่ายวันนี้</span>
           <strong class="kpi-value primary tabular-nums">
-            {{ formatTHB(analyticsStore.summary?.spent_today ?? 0) }}
+            {{ formatTHB(animatedSpentToday) }}
           </strong>
           <span class="kpi-hint">ยอดรวมเฉพาะวันนี้ (เวลาไทย)</span>
         </div>
@@ -151,7 +163,7 @@ const momChangeClass = computed(() => {
         <div class="kpi-card">
           <span class="kpi-label">ใช้จ่ายเดือนนี้</span>
           <strong class="kpi-value tabular-nums">
-            {{ formatTHB(analyticsStore.summary?.spent_month ?? 0) }}
+            {{ formatTHB(animatedSpentMonth) }}
           </strong>
           <span class="kpi-hint" :class="['mom-pill', momChangeClass]">{{ momChangeText }}</span>
         </div>
@@ -159,9 +171,9 @@ const momChangeClass = computed(() => {
         <div class="kpi-card">
           <span class="kpi-label">เฉลี่ยต่อวัน ({{ rangeLabel }})</span>
           <strong class="kpi-value accent tabular-nums">
-            {{ formatTHB(averagePerDay) }}
+            {{ formatTHB(animatedAvgPerDay) }}
           </strong>
-          <span class="kpi-hint">ทั้งหมด {{ formatNumberTH(analyticsStore.summary?.total_expenses ?? 0) }} รายการ</span>
+          <span class="kpi-hint tabular-nums">ทั้งหมด {{ formatNumberTH(Math.round(animatedTotalExpenses)) }} รายการ</span>
         </div>
       </section>
 
@@ -177,6 +189,7 @@ const momChangeClass = computed(() => {
           <ExpenseChart
             :labels="analyticsStore.trend?.dates ?? []"
             :data="analyticsStore.trend?.amounts ?? []"
+            :rangeLabel="rangeLabel"
           />
         </div>
 
@@ -187,7 +200,7 @@ const momChangeClass = computed(() => {
               <p class="panel-sub">จำแนกตามประเภทในช่วง {{ rangeLabel }}</p>
             </div>
           </div>
-          <CategoryChart :data="analyticsStore.categories" />
+          <CategoryChart :data="analyticsStore.categories" :rangeLabel="rangeLabel" />
 
           <div v-if="categoryBreakdown.length > 0" class="category-list">
             <div v-for="item in categoryBreakdown" :key="item.category" class="category-row">
@@ -222,7 +235,7 @@ const momChangeClass = computed(() => {
           </div>
           <ul v-else class="rank-list">
             <li v-for="(item, idx) in analyticsStore.insights.top_menus" :key="`${item.restaurant}-${item.name}`" class="rank-row">
-              <span class="rank-badge">{{ idx + 1 }}</span>
+              <span class="rank-badge tabular-nums">{{ idx + 1 }}</span>
               <div class="rank-info">
                 <span class="rank-title">{{ item.name }}</span>
                 <span class="rank-sub">{{ item.restaurant }} · {{ item.count }} ครั้ง</span>
@@ -244,7 +257,7 @@ const momChangeClass = computed(() => {
           </div>
           <ul v-else class="rank-list">
             <li v-for="(shop, idx) in analyticsStore.insights.top_restaurants" :key="shop.id" class="rank-row">
-              <span class="rank-badge">{{ idx + 1 }}</span>
+              <span class="rank-badge tabular-nums">{{ idx + 1 }}</span>
               <div class="rank-info">
                 <span class="rank-title">{{ shop.name }}</span>
                 <span class="rank-sub">{{ shop.count }} รายการ</span>
@@ -260,7 +273,7 @@ const momChangeClass = computed(() => {
         <div class="panel-header">
           <div>
             <h2 class="panel-title">ปฏิทินรายจ่าย 30 วันล่าสุด</h2>
-            <p class="panel-sub">ความถี่และระดับการใช้จ่ายในแต่ละวัน</p>
+            <p class="panel-sub">ความถี่และระดับการใช้จ่ายในแต่ละวัน (เวลาไทย)</p>
           </div>
         </div>
         <CalendarHeatmap :data="analyticsStore.calendar" />
@@ -282,15 +295,15 @@ const momChangeClass = computed(() => {
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
   gap: 0.75rem;
 }
 
 .header-title-wrap {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .header-controls {
@@ -300,55 +313,16 @@ const momChangeClass = computed(() => {
   flex-wrap: wrap;
 }
 
-.range-pills {
-  display: inline-flex;
-  background: var(--surface-card);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--border-radius-full);
-  padding: 0.2rem;
-  gap: 0.15rem;
-}
-
-.range-pill {
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 0.35rem 0.75rem;
-  border-radius: var(--border-radius-full);
-  cursor: pointer;
-}
-
-.range-pill.active {
-  background: var(--primary-color);
-  color: #ffffff;
-}
-
-.header-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--border-radius-sm);
-  background: var(--primary-light);
-  color: var(--primary-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.25rem;
-  flex-shrink: 0;
-}
-
 .page-title {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 700;
+  font-size: 1.45rem;
+  font-weight: 800;
   color: var(--primary-color);
 }
 
 .page-sub {
-  margin: 0.15rem 0 0;
-  font-size: 0.825rem;
+  margin: 0.1rem 0 0;
+  font-size: 0.85rem;
   color: var(--text-muted);
 }
 

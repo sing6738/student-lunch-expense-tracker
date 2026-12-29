@@ -1,5 +1,14 @@
 import { formatTHB, formatNumberTH } from '@/utils/currency'
-import { formatDateTH, formatDateShortTH, formatDateInput } from '@/utils/date'
+import {
+  formatDateTH,
+  formatDateShortTH,
+  formatDateInput,
+  getBangkokTodayStr,
+  getBangkokYearMonth,
+  getBangkokHour,
+} from '@/utils/date'
+
+export { getBangkokTodayStr, getBangkokYearMonth, getBangkokHour }
 
 export function useFormat() {
   return {
@@ -7,6 +16,10 @@ export function useFormat() {
     formatNumberTH,
     formatDateTH,
     formatDateShortTH,
-    formatDateInput
+    formatDateInput,
+    getBangkokTodayStr,
+    getBangkokYearMonth,
+    getBangkokHour,
   }
 }
+

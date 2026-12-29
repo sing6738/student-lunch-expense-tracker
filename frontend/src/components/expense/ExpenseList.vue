@@ -10,8 +10,6 @@ interface Props {
   emptyTitle?: string
   emptyMessage?: string
   emptyActionLabel?: string
-  onEdit?: (expense: Expense) => void
-  onDelete?: (expense: Expense) => void
   showActions?: boolean
 }
 
@@ -32,7 +30,7 @@ const emit = defineEmits<{
 
 <template>
   <div class="expense-list">
-    <LoadingSpinner v-if="loading" :size="36" label="กำลังโหลดรายการ..." />
+    <LoadingSpinner v-if="loading && expenses.length === 0" :size="36" label="กำลังโหลดรายการ..." />
 
     <div v-else-if="expenses.length === 0" class="empty-container app-card">
       <EmptyState
@@ -45,18 +43,18 @@ const emit = defineEmits<{
       />
     </div>
 
-    <TransitionGroup v-else name="list-motion" tag="div" class="expense-cards">
-      <ExpenseCard
-        v-for="expense in expenses"
-        :key="expense.id"
-        :expense="expense"
-        :show-actions="showActions"
-        :on-edit="onEdit"
-        :on-delete="onDelete"
-        @edit="emit('edit', $event)"
-        @delete="emit('delete', $event)"
-      />
-    </TransitionGroup>
+    <div v-else class="expense-list-body" :class="{ 'is-refreshing': loading }">
+      <TransitionGroup name="list-motion" tag="div" class="expense-cards">
+        <ExpenseCard
+          v-for="expense in expenses"
+          :key="expense.id"
+          :expense="expense"
+          :show-actions="showActions"
+          @edit="emit('edit', $event)"
+          @delete="emit('delete', $event)"
+        />
+      </TransitionGroup>
+    </div>
   </div>
 </template>
 
@@ -65,10 +63,20 @@ const emit = defineEmits<{
   width: 100%;
 }
 
+.expense-list-body {
+  transition: opacity var(--transition-fast);
+}
+
+.expense-list-body.is-refreshing {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
 .expense-cards {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.7rem;
+  position: relative;
 }
 
 .empty-container {

@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import { useBudgetStore } from '@/stores/budget'
 import { useFormat } from '@/composables/useFormat'
+import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import BudgetProgress from '@/components/budget/BudgetProgress.vue'
 import BudgetSettings from '@/components/budget/BudgetSettings.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -9,6 +10,16 @@ import Button from 'primevue/button'
 
 const budgetStore = useBudgetStore()
 const { formatTHB } = useFormat()
+
+const animatedDailyBudget = useAnimatedNumber(() => budgetStore.summary?.daily_budget ?? 0, {
+  duration: 380
+})
+const animatedSpentToday = useAnimatedNumber(() => budgetStore.summary?.spent_today ?? 0, {
+  duration: 400
+})
+const animatedRemainingToday = useAnimatedNumber(() => budgetStore.summary?.remaining_today ?? 0, {
+  duration: 400
+})
 
 async function loadBudget() {
   try {
@@ -26,17 +37,13 @@ onMounted(() => {
 <template>
   <div class="budget-page">
     <div class="page-header">
-      <div class="header-icon">
-        <i class="pi pi-wallet"></i>
-      </div>
-      <div>
-        <h1 class="page-title">งบประมาณรายวัน</h1>
-        <p class="page-sub">ติดตามและตั้งเป้าหมายค่าอาหารต่อวันของคุณ</p>
-      </div>
+      <span class="editorial-eyebrow">การจัดการงบประมาณ</span>
+      <h1 class="page-title">งบประมาณรายวัน</h1>
+      <p class="page-sub">ติดตามและตั้งเป้าหมายค่าอาหารต่อวันของคุณ</p>
     </div>
 
-    <div v-if="budgetStore.error" class="error-banner">
-      <i class="pi pi-exclamation-triangle"></i>
+    <div v-if="budgetStore.error" class="error-banner" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
       <div class="error-text">
         <strong>ไม่สามารถโหลดข้อมูลงบประมาณได้</strong>
         <span>{{ budgetStore.error }}</span>
@@ -47,46 +54,56 @@ onMounted(() => {
     <LoadingSpinner v-else-if="budgetStore.loading && !budgetStore.summary" />
 
     <template v-else>
-      <BudgetProgress
-        :dailyBudget="budgetStore.summary?.daily_budget ?? 0"
-        :spentToday="budgetStore.summary?.spent_today ?? 0"
-      />
+      <div class="stagger-enter" style="--stagger: 0">
+        <BudgetProgress
+          :dailyBudget="budgetStore.summary?.daily_budget ?? 0"
+          :spentToday="budgetStore.summary?.spent_today ?? 0"
+        />
+      </div>
 
       <!-- Quick Summary Stats -->
-      <div v-if="budgetStore.summary" class="stats-row">
+      <div v-if="budgetStore.summary" class="stats-row stagger-enter" style="--stagger: 1">
         <div class="stat-pill">
           <span class="stat-label">ตั้งงบไว้</span>
-          <strong class="stat-val">{{ formatTHB(budgetStore.summary.daily_budget) }}</strong>
+          <strong class="stat-val tabular-nums">{{ formatTHB(animatedDailyBudget) }}</strong>
         </div>
         <div class="stat-pill">
           <span class="stat-label">ใช้ไปวันนี้</span>
-          <strong class="stat-val">{{ formatTHB(budgetStore.summary.spent_today) }}</strong>
+          <strong class="stat-val tabular-nums">{{ formatTHB(animatedSpentToday) }}</strong>
         </div>
         <div class="stat-pill">
           <span class="stat-label">คงเหลือ</span>
           <strong
-            class="stat-val"
-            :class="budgetStore.summary.is_over_budget ? 'text-coral' : 'text-emerald'"
+            class="stat-val tabular-nums"
+            :class="
+              (budgetStore.summary.daily_budget ?? 0) > 0
+                ? budgetStore.summary.is_over_budget
+                  ? 'text-coral'
+                  : 'text-emerald'
+                : ''
+            "
           >
-            {{ formatTHB(budgetStore.summary.remaining_today) }}
+            {{ formatTHB(animatedRemainingToday) }}
           </strong>
         </div>
       </div>
 
-      <BudgetSettings />
+      <div class="stagger-enter" style="--stagger: 2">
+        <BudgetSettings />
+      </div>
 
       <!-- Related Monthly Budget Links -->
-      <div class="related-card">
+      <div class="related-card stagger-enter" style="--stagger: 3">
         <div class="related-info">
           <h3 class="related-title">วางแผนงบประมาณรายเดือน</h3>
           <p class="related-desc">จัดการรายรับและค่าใช้จ่ายคงที่ (ค่าหอ ค่าน้ำ ค่าไฟ ค่าเน็ต) เพื่อคำนวณงบกินอยู่ทั้งเดือน</p>
         </div>
         <div class="related-actions">
           <router-link to="/monthly-budget" class="link-btn primary">
-            <i class="pi pi-calendar"></i> ตั้งค่างบรายเดือน
+            <i class="pi pi-calendar" aria-hidden="true"></i> ตั้งค่างบรายเดือน
           </router-link>
           <router-link to="/monthly-budget/summary" class="link-btn secondary">
-            <i class="pi pi-chart-pie"></i> ดูสรุปเดือนนี้
+            <i class="pi pi-chart-pie" aria-hidden="true"></i> ดูสรุปเดือนนี้
           </router-link>
         </div>
       </div>
@@ -106,33 +123,20 @@ onMounted(() => {
 
 .page-header {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.header-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--border-radius-sm);
-  background: var(--mango-light);
-  color: var(--mango-dark);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.25rem;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .page-title {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 700;
+  font-size: 1.45rem;
+  font-weight: 800;
   color: var(--primary-color);
 }
 
 .page-sub {
-  margin: 0.15rem 0 0;
-  font-size: 0.825rem;
+  margin: 0.1rem 0 0;
+  font-size: 0.85rem;
   color: var(--text-muted);
 }
 
@@ -157,7 +161,7 @@ onMounted(() => {
 
 .stats-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 0.65rem;
 }
 
@@ -170,10 +174,25 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
+  min-width: 0;
+}
+
+@media (max-width: 379px) {
+  .stats-row {
+    grid-template-columns: 1fr;
+  }
+
+  .stat-pill {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    padding: 0.75rem 0.95rem;
+  }
 }
 
 .stat-label {
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
 }
 
@@ -226,14 +245,18 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  padding: 0.6rem 1rem;
+  padding: 0.65rem 1rem;
+  min-height: 44px;
   border-radius: var(--border-radius);
   font-size: 0.875rem;
   font-weight: 600;
   text-decoration: none;
-  flex: 1;
-  min-width: 160px;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 90ms) var(--ease-out-quart);
+  flex: 1 1 160px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant, 110ms) var(--ease-out-quart);
+}
+
+.link-btn:active {
+  transform: scale(0.985);
 }
 
 .link-btn.primary {

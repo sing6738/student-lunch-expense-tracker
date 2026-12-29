@@ -7,6 +7,7 @@ const authStore = useAuthStore()
 
 <template>
   <nav v-if="authStore.isAuthenticated" class="mobile-nav-bar" aria-label="แถบนำทางล่าง">
+    <div class="mobile-nav-backdrop" aria-hidden="true"></div>
     <div class="nav-content">
       <!-- 1. วันนี้ -->
       <router-link to="/" class="nav-tab" exact-active-class="tab-active">
@@ -63,12 +64,19 @@ const authStore = useAuthStore()
   left: 0;
   right: 0;
   z-index: 45;
+  padding-bottom: max(0.35rem, var(--safe-bottom));
+}
+
+.mobile-nav-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
   background-color: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border-top: 1px solid var(--surface-border);
   box-shadow: 0 -4px 16px rgba(18, 28, 24, 0.05);
-  padding-bottom: max(0.35rem, var(--safe-bottom));
   /* Own compositor layer so the blur doesn't repaint on every scroll frame */
   transform: translateZ(0);
   contain: layout paint;
@@ -86,6 +94,7 @@ const authStore = useAuthStore()
   align-items: center;
   height: 58px;
   position: relative;
+  z-index: 1;
   max-width: 500px;
   margin: 0 auto;
   padding: 0 0.5rem;
@@ -113,7 +122,9 @@ const authStore = useAuthStore()
   width: 42px;
   height: 26px;
   border-radius: var(--border-radius-full);
-  transition: background-color var(--transition-fast), transform var(--duration-fast) var(--ease-out-quart);
+  transition:
+    background-color var(--transition-fast),
+    transform var(--duration-base) var(--ease-spring);
 }
 
 .tab-icon-wrap i {
@@ -127,10 +138,6 @@ const authStore = useAuthStore()
   line-height: 1.15;
 }
 
-.nav-tab:active .tab-icon-wrap {
-  transform: scale(0.92);
-}
-
 .tab-active {
   color: var(--primary-color);
   font-weight: 600;
@@ -138,10 +145,16 @@ const authStore = useAuthStore()
 
 .tab-active .tab-icon-wrap {
   background-color: var(--primary-light);
+  transform: translate3d(0, -1px, 0) scale(1.04);
 }
 
 .tab-active .tab-label {
   font-weight: 700;
+}
+
+.nav-tab:active .tab-icon-wrap {
+  transform: scale(0.9);
+  transition-duration: var(--duration-instant);
 }
 
 /* Center FAB */
@@ -166,10 +179,10 @@ const authStore = useAuthStore()
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(22, 62, 50, 0.28);
+  box-shadow: 0 4px 14px rgba(22, 62, 50, 0.28), 0 1px 3px rgba(18, 28, 24, 0.12);
   border: 3px solid #ffffff;
   transition:
-    transform var(--duration-fast) var(--ease-out-quart),
+    transform var(--duration-base) var(--ease-spring),
     background-color var(--transition-fast),
     box-shadow var(--transition-fast);
 }
@@ -179,13 +192,15 @@ const authStore = useAuthStore()
   font-weight: 700;
 }
 
-.nav-fab:active .fab-circle {
-  transform: scale(0.94);
-}
-
 .fab-active .fab-circle {
   background-color: var(--primary-color-hover);
-  box-shadow: 0 6px 16px rgba(22, 62, 50, 0.36);
+  box-shadow: 0 6px 18px rgba(22, 62, 50, 0.36);
+  transform: translate3d(0, -1px, 0) scale(1.05);
+}
+
+.nav-fab:active .fab-circle {
+  transform: scale(0.92);
+  transition-duration: 90ms;
 }
 
 .fab-label {

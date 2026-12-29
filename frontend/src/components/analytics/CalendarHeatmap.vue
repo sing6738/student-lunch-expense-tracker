@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { AnalyticsCalendar } from '@/types/analytics'
 import { formatTHB } from '@/utils/currency'
-import { formatDateShortTH } from '@/utils/date'
+import { formatDateShortTH, getBangkokTodayStr } from '@/utils/date'
 
 interface Props {
   data: AnalyticsCalendar[]
@@ -48,21 +48,27 @@ function getLevel(amount: number): 0 | 1 | 2 | 3 | 4 {
   return 4
 }
 
+function formatUtcIsoDate(d: Date): string {
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 const calendarCells = computed<DayCell[]>(() => {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const todayIso = formatIsoDate(today)
+  const todayIso = getBangkokTodayStr()
+  const [ty, tm, td] = todayIso.split('-').map(Number)
+  // Pure UTC calendar math so browser local timezone/DST never shifts dates
+  const todayUtc = new Date(Date.UTC(ty, tm - 1, td))
+  const startUtc = new Date(todayUtc)
+  startUtc.setUTCDate(todayUtc.getUTCDate() - 29)
 
-  // Build 30-day window ending today
-  const startDate = new Date(today)
-  startDate.setDate(today.getDate() - 29)
-
-  const leadingBlanks = startDate.getDay() // 0 = Sunday
+  const leadingBlanks = startUtc.getUTCDay() // 0 = Sunday
   const cells: DayCell[] = []
 
   for (let i = 0; i < leadingBlanks; i++) {
     cells.push({
-      dateStr: `blank-${i}`,
+      dateStr: `blank-lead-${i}`,
       dayNum: 0,
       amount: 0,
       level: 0,
@@ -72,36 +78,51 @@ const calendarCells = computed<DayCell[]>(() => {
   }
 
   for (let i = 0; i < 30; i++) {
-    const d = new Date(startDate)
-    d.setDate(startDate.getDate() + i)
-    const iso = formatIsoDate(d)
+    const d = new Date(startUtc)
+    d.setUTCDate(startUtc.getUTCDate() + i)
+    const iso = formatUtcIsoDate(d)
     const amount = amountMap.value.get(iso) || 0
     cells.push({
       dateStr: iso,
-      dayNum: d.getDate(),
+      dayNum: d.getUTCDate(),
       amount,
       level: getLevel(amount),
       isToday: iso === todayIso
     })
   }
 
+  const trailingBlanks = (7 - (cells.length % 7)) % 7
+  for (let i = 0; i < trailingBlanks; i++) {
+    cells.push({
+      dateStr: `blank-trail-${i}`,
+      dayNum: 0,
+      amount: 0,
+      level: 0,
+      isToday: false,
+      isPlaceholder: true
+    })
+  }
+
   return cells
 })
 
-function formatIsoDate(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
+const calendarWeeks = computed<DayCell[][]>(() => {
+  const weeks: DayCell[][] = []
+  for (let i = 0; i < calendarCells.value.length; i += 7) {
+    weeks.push(calendarCells.value.slice(i, i + 7))
+  }
+  return weeks
+})
 
-const selectedDay = ref<DayCell | null>(null)
+const selectedDateStr = ref<string | null>(null)
 
 const activeDisplay = computed(() => {
-  if (selectedDay.value && !selectedDay.value.isPlaceholder) {
-    return selectedDay.value
+  if (selectedDateStr.value) {
+    const match = calendarCells.value.find(
+      (c) => !c.isPlaceholder && c.dateStr === selectedDateStr.value
+    )
+    if (match) return match
   }
-  // Default to today cell
   return calendarCells.value.find((c) => c.isToday) || null
 })
 
@@ -118,58 +139,69 @@ const total30Days = computed(() =>
   <div class="heatmap-wrapper">
     <!-- Selected / Today Summary Strip -->
     <div class="heatmap-summary-bar">
-      <div v-if="activeDisplay" class="selected-info">
-        <span class="selected-date">
-          <i class="pi pi-calendar"></i>
-          {{ formatDateShortTH(activeDisplay.dateStr) }}
-          <span v-if="activeDisplay.isToday" class="today-pill">วันนี้</span>
-        </span>
-        <span class="selected-amount" :class="{ 'has-spend': activeDisplay.amount > 0 }">
-          {{ activeDisplay.amount > 0 ? formatTHB(activeDisplay.amount) : 'ไม่มีรายจ่าย' }}
-        </span>
-      </div>
-      <div class="summary-meta">
+      <Transition name="stage-fade" mode="out-in">
+        <div v-if="activeDisplay" :key="activeDisplay.dateStr" class="selected-info">
+          <span class="selected-date">
+            <i class="pi pi-calendar" aria-hidden="true"></i>
+            {{ formatDateShortTH(activeDisplay.dateStr) }}
+            <span v-if="activeDisplay.isToday" class="today-pill">วันนี้</span>
+          </span>
+          <span class="selected-amount tabular-nums" :class="{ 'has-spend': activeDisplay.amount > 0 }">
+            {{ activeDisplay.amount > 0 ? formatTHB(activeDisplay.amount) : 'ไม่มีรายจ่าย' }}
+          </span>
+        </div>
+      </Transition>
+      <div class="summary-meta tabular-nums">
         <span>บันทึก {{ activeDaysCount }}/30 วัน</span>
-        <span class="dot">•</span>
+        <span class="dot" aria-hidden="true">·</span>
         <span>รวม {{ formatTHB(total30Days) }}</span>
       </div>
     </div>
 
-    <!-- Weekday Headers -->
-    <div class="weekday-grid">
-      <div v-for="day in WEEKDAYS_TH" :key="day" class="weekday-header">
-        {{ day }}
-      </div>
-    </div>
-
     <!-- 30-Day Heatmap Grid -->
-    <div class="days-grid" role="grid" aria-label="ปฏิทินรายจ่าย 30 วันล่าสุด">
-      <template v-for="cell in calendarCells" :key="cell.dateStr">
-        <div v-if="cell.isPlaceholder" class="day-cell placeholder" aria-hidden="true"></div>
-        <button
-          v-else
-          type="button"
-          class="day-cell"
-          :class="[
-            `level-${cell.level}`,
-            {
-              'is-today': cell.isToday,
-              'is-selected': activeDisplay?.dateStr === cell.dateStr
-            }
-          ]"
-          :title="`${formatDateShortTH(cell.dateStr)}: ${formatTHB(cell.amount)}`"
-          @click="selectedDay = cell"
+    <div class="calendar-grid" role="grid" aria-label="ปฏิทินรายจ่าย 30 วันล่าสุด">
+      <div class="weekday-grid" role="row">
+        <div v-for="day in WEEKDAYS_TH" :key="day" class="weekday-header" role="columnheader">
+          {{ day }}
+        </div>
+      </div>
+
+      <div v-for="(week, wIdx) in calendarWeeks" :key="wIdx" class="days-row" role="row">
+        <div
+          v-for="cell in week"
+          :key="cell.dateStr"
+          class="grid-cell-wrap"
+          role="gridcell"
+          :aria-selected="!cell.isPlaceholder && activeDisplay?.dateStr === cell.dateStr"
         >
-          <span class="day-num">{{ cell.dayNum }}</span>
-          <span v-if="cell.amount > 0" class="day-dot" aria-hidden="true"></span>
-        </button>
-      </template>
+          <div v-if="cell.isPlaceholder" class="day-cell placeholder" aria-hidden="true"></div>
+          <button
+            v-else
+            type="button"
+            class="day-cell"
+            :class="[
+              `level-${cell.level}`,
+              {
+                'is-today': cell.isToday,
+                'is-selected': activeDisplay?.dateStr === cell.dateStr
+              }
+            ]"
+            :aria-pressed="activeDisplay?.dateStr === cell.dateStr"
+            :aria-label="`${formatDateShortTH(cell.dateStr)}${cell.isToday ? ' วันนี้' : ''}: ${cell.amount > 0 ? formatTHB(cell.amount) : 'ไม่มีรายจ่าย'}`"
+            :title="`${formatDateShortTH(cell.dateStr)}: ${formatTHB(cell.amount)}`"
+            @click="selectedDateStr = cell.dateStr"
+          >
+            <span class="day-num tabular-nums">{{ cell.dayNum }}</span>
+            <span v-if="cell.amount > 0" class="day-dot" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Legend -->
     <div class="heatmap-legend">
       <span class="legend-hint">แตะที่วันเพื่อดูยอดใช้จ่าย</span>
-      <div class="legend-scale">
+      <div class="legend-scale" aria-hidden="true">
         <span>น้อย</span>
         <span class="swatch level-0"></span>
         <span class="swatch level-1"></span>
@@ -195,6 +227,7 @@ const total30Days = computed(() =>
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
+  min-height: 44px;
   padding: 0.65rem 0.85rem;
   background: var(--surface-ground);
   border-radius: var(--border-radius);
@@ -223,8 +256,8 @@ const total30Days = computed(() =>
 }
 
 .today-pill {
-  background: var(--primary-light);
-  color: var(--primary-color);
+  background: var(--mango-light);
+  color: var(--mango-dark);
   font-size: 0.7rem;
   font-weight: 700;
   padding: 0.1rem 0.45rem;
@@ -249,11 +282,22 @@ const total30Days = computed(() =>
   color: var(--text-muted);
 }
 
+.calendar-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
 .weekday-grid,
-.days-grid {
+.days-row {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.35rem;
+}
+
+.grid-cell-wrap {
+  display: flex;
+  min-width: 0;
 }
 
 .weekday-header {
@@ -265,8 +309,9 @@ const total30Days = computed(() =>
 }
 
 .day-cell {
+  width: 100%;
   aspect-ratio: 1 / 1;
-  min-height: 36px;
+  min-height: 32px;
   border-radius: var(--border-radius-sm);
   border: 1px solid var(--surface-border);
   display: flex;
@@ -279,7 +324,7 @@ const total30Days = computed(() =>
   font-size: 0.78rem;
   font-weight: 600;
   padding: 0;
-  transition: transform 0.12s ease, border-color 0.15s ease;
+  transition: transform var(--duration-instant, 110ms) var(--ease-out-quart), border-color var(--transition-fast);
 }
 
 .day-cell.placeholder {
@@ -292,6 +337,10 @@ const total30Days = computed(() =>
 .day-cell:not(.placeholder):hover {
   transform: translateY(-1px);
   border-color: var(--primary-color);
+}
+
+.day-cell:not(.placeholder):active {
+  transform: scale(0.95);
 }
 
 .day-cell.is-today {
@@ -309,26 +358,26 @@ const total30Days = computed(() =>
 }
 
 .level-1 {
-  background: #DCFCE7;
-  color: #166534;
-  border-color: #BBF7D0;
+  background: #E7F0EC;
+  color: #1E4638;
+  border-color: #D2E2DB;
 }
 
 .level-2 {
-  background: #86EFAC;
-  color: #14532D;
-  border-color: #4ADE80;
+  background: #BDD6CB;
+  color: #14362B;
+  border-color: #A4C5B7;
 }
 
 .level-3 {
-  background: #22C55E;
-  color: #ffffff;
-  border-color: #16A34A;
+  background: #4E856E;
+  color: #FFFFFF;
+  border-color: #3F705C;
 }
 
 .level-4 {
   background: var(--primary-color);
-  color: #ffffff;
+  color: #FFFFFF;
   border-color: var(--primary-color);
 }
 

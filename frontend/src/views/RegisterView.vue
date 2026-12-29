@@ -17,30 +17,51 @@ const password = ref('')
 const confirmPassword = ref('')
 const loading = ref(false)
 const error = ref('')
+const errorShakeKey = ref(0)
+
+const triggerError = (message: string) => {
+  error.value = message
+  errorShakeKey.value += 1
+}
 
 const handleRegister = async () => {
-  if (!username.value.trim() || !email.value.trim() || !password.value) {
-    error.value = 'กรุณากรอกข้อมูลให้ครบถ้วน'
+  if (loading.value) return
+
+  const trimmedUsername = username.value.trim()
+  const trimmedEmail = email.value.trim().toLowerCase()
+
+  if (!trimmedUsername || !trimmedEmail || !password.value) {
+    triggerError('กรุณากรอกข้อมูลให้ครบถ้วน')
     return
   }
 
-  if (username.value.trim().length < 3) {
-    error.value = 'ชื่อผู้ใช้ต้องมีอย่างน้อย 3 ตัวอักษร'
+  if (trimmedUsername.length < 3 || trimmedUsername.length > 80) {
+    triggerError('ชื่อผู้ใช้ต้องมีความยาว 3–80 ตัวอักษร')
     return
   }
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) {
-    error.value = 'รูปแบบอีเมลไม่ถูกต้อง'
+  if (trimmedEmail.length > 120) {
+    triggerError('อีเมลต้องไม่เกิน 120 ตัวอักษร')
+    return
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    triggerError('รูปแบบอีเมลไม่ถูกต้อง')
     return
   }
 
   if (password.value.length < 6) {
-    error.value = 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร'
+    triggerError('รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร')
+    return
+  }
+
+  if (!confirmPassword.value) {
+    triggerError('กรุณายืนยันรหัสผ่าน')
     return
   }
 
   if (password.value !== confirmPassword.value) {
-    error.value = 'รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน'
+    triggerError('รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน')
     return
   }
 
@@ -49,18 +70,18 @@ const handleRegister = async () => {
 
   try {
     const success = await authStore.register({
-      username: username.value.trim(),
-      email: email.value.trim(),
+      username: trimmedUsername,
+      email: trimmedEmail,
       password: password.value
     })
 
     if (success) {
-      router.push({ name: 'login', query: { registered: 'true' } })
+      await router.push({ name: 'login', query: { registered: 'true' } })
     } else {
-      error.value = authStore.error || 'สมัครสมาชิกไม่สำเร็จ'
+      triggerError(authStore.error || 'สมัครสมาชิกไม่สำเร็จ')
     }
   } catch (e: any) {
-    error.value = e.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ'
+    triggerError(e?.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ')
   } finally {
     loading.value = false
   }
@@ -70,46 +91,58 @@ const handleRegister = async () => {
 <template>
   <div class="auth-page">
     <div class="auth-card app-card stagger-enter">
-      <div class="auth-header">
+      <div class="auth-header stagger-enter" style="--stagger: 0">
         <div class="auth-logo" aria-hidden="true">
-          <BrandMark :size="26" />
+          <BrandMark :size="24" />
         </div>
+        <p class="auth-eyebrow">สร้างบัญชีใหม่</p>
         <h1 class="auth-title">สมัครสมาชิก</h1>
-        <p class="auth-subtitle">สร้างบัญชีเพื่อเริ่มต้นวางแผนและบันทึกค่าอาหารรายวัน</p>
+        <p class="auth-subtitle">เริ่มต้นวางแผนและบันทึกค่าอาหารรายวันอย่างเป็นระบบ</p>
       </div>
 
-      <Message v-if="error" severity="error" :closable="false" class="auth-message">
-        {{ error }}
-      </Message>
+      <div
+        v-if="error"
+        :key="errorShakeKey"
+        class="auth-message shake-error"
+        role="alert"
+      >
+        <Message severity="error" :closable="false">
+          {{ error }}
+        </Message>
+      </div>
 
-      <form @submit.prevent="handleRegister" class="auth-form">
-        <div class="form-group">
+      <form @submit.prevent="handleRegister" class="auth-form" novalidate>
+        <div class="form-group stagger-enter" style="--stagger: 1">
           <label for="username" class="form-label">ชื่อผู้ใช้</label>
           <InputText
             id="username"
             v-model="username"
+            :maxlength="80"
             autocomplete="username"
-            placeholder="อย่างน้อย 3 ตัวอักษร"
+            aria-describedby="username-hint"
+            placeholder="ความยาว 3–80 ตัวอักษร"
             class="auth-input"
           />
+          <small id="username-hint" class="form-hint">ใช้สำหรับเข้าสู่ระบบ (3–80 ตัวอักษร)</small>
         </div>
 
-        <div class="form-group">
+        <div class="form-group stagger-enter" style="--stagger: 2">
           <label for="email" class="form-label">อีเมล</label>
           <InputText
             id="email"
             type="email"
             v-model="email"
+            :maxlength="120"
             autocomplete="email"
             placeholder="student@example.com"
             class="auth-input"
           />
         </div>
 
-        <div class="form-group">
+        <div class="form-group stagger-enter" style="--stagger: 3">
           <label for="password" class="form-label">รหัสผ่าน</label>
           <Password
-            id="password"
+            inputId="password"
             v-model="password"
             toggleMask
             autocomplete="new-password"
@@ -123,10 +156,10 @@ const handleRegister = async () => {
           />
         </div>
 
-        <div class="form-group">
+        <div class="form-group stagger-enter" style="--stagger: 4">
           <label for="confirmPassword" class="form-label">ยืนยันรหัสผ่าน</label>
           <Password
-            id="confirmPassword"
+            inputId="confirmPassword"
             v-model="confirmPassword"
             :feedback="false"
             toggleMask
@@ -137,16 +170,18 @@ const handleRegister = async () => {
           />
         </div>
 
-        <Button
-          type="submit"
-          label="สมัครสมาชิก"
-          icon="pi pi-user-plus"
-          :loading="loading"
-          class="auth-submit-btn"
-        />
+        <div class="auth-submit-wrap stagger-enter" style="--stagger: 5">
+          <Button
+            type="submit"
+            label="สมัครสมาชิก"
+            icon="pi pi-user-plus"
+            :loading="loading"
+            class="auth-submit-btn"
+          />
+        </div>
       </form>
 
-      <div class="auth-footer">
+      <div class="auth-footer stagger-enter" style="--stagger: 6">
         <span>มีบัญชีอยู่แล้ว?</span>
         <router-link to="/login" class="auth-link">เข้าสู่ระบบ</router-link>
       </div>
@@ -168,12 +203,13 @@ const handleRegister = async () => {
   max-width: 440px;
   padding: 2rem 1.5rem;
   border-radius: var(--border-radius-lg);
+  border-top: 3px solid var(--primary-color);
   box-shadow: var(--shadow-md);
 }
 
 @media (min-width: 640px) {
   .auth-card {
-    padding: 2.25rem 2rem;
+    padding: 2.35rem 2.15rem;
   }
 }
 
@@ -183,22 +219,29 @@ const handleRegister = async () => {
 }
 
 .auth-logo {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 0.85rem;
-  border-radius: 14px;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 0.9rem;
+  border-radius: var(--border-radius);
   background: var(--primary-color);
-  color: #ffffff;
+  color: var(--primary-text);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: var(--shadow-sm);
+}
+
+.auth-eyebrow {
+  margin: 0 0 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--mango-dark);
+  letter-spacing: 0;
 }
 
 .auth-title {
   font-size: 1.5rem;
   font-weight: 700;
-  color: var(--primary-color);
+  color: var(--text-main);
   margin: 0;
 }
 
@@ -206,6 +249,7 @@ const handleRegister = async () => {
   font-size: 0.875rem;
   color: var(--text-muted);
   margin: 0.35rem 0 0;
+  line-height: 1.5;
 }
 
 .auth-message {
@@ -215,7 +259,7 @@ const handleRegister = async () => {
 .auth-form {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.95rem;
 }
 
 .auth-input,
@@ -228,16 +272,19 @@ const handleRegister = async () => {
   width: 100%;
 }
 
+.auth-submit-wrap {
+  margin-top: 0.35rem;
+}
+
 .auth-submit-btn {
   width: 100%;
-  margin-top: 0.35rem;
   min-height: 46px;
-  font-size: 1rem;
+  font-size: 0.975rem;
 }
 
 .auth-footer {
   margin-top: 1.5rem;
-  padding-top: 1.15rem;
+  padding-top: 1.1rem;
   border-top: 1px solid var(--surface-border);
   text-align: center;
   font-size: 0.875rem;
@@ -250,11 +297,15 @@ const handleRegister = async () => {
 
 .auth-link {
   color: var(--primary-color);
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: none;
+  padding: 0.15rem 0.25rem;
+  border-radius: var(--border-radius-xs);
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .auth-link:hover {
-  text-decoration: underline;
+  color: var(--primary-color-hover);
+  background: var(--primary-light);
 }
 </style>

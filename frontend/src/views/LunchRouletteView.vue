@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useBudgetStore } from '@/stores/budget'
@@ -10,6 +10,8 @@ import type { Menu } from '@/types/restaurant'
 import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import Button from 'primevue/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+
+const SYSTEM_RESTAURANT_NAMES = new Set(['สั่งของออนไลน์', 'Telegram Bot'])
 
 const router = useRouter()
 const { formatTHB } = useFormat()
@@ -35,10 +37,25 @@ const savedPrefs = (() => {
   }
 })()
 
-const selectedRestaurantId = ref<number | null>(savedPrefs?.restaurantId ?? null)
-const excludeRecent = ref<boolean>(savedPrefs?.excludeRecent ?? true)
-const budgetCeiling = ref<number>(savedPrefs?.budgetCeiling ?? 60)
-const budgetMode = ref<'custom' | 'unlimited'>(savedPrefs?.budgetMode ?? 'custom')
+const hasSavedBudgetCeiling =
+  typeof savedPrefs?.budgetCeiling === 'number' &&
+  Number.isFinite(savedPrefs.budgetCeiling) &&
+  savedPrefs.budgetCeiling > 0
+
+const selectedRestaurantId = ref<number | null>(
+  typeof savedPrefs?.restaurantId === 'number' &&
+    Number.isInteger(savedPrefs.restaurantId) &&
+    savedPrefs.restaurantId > 0
+    ? savedPrefs.restaurantId
+    : null
+)
+const excludeRecent = ref<boolean>(
+  typeof savedPrefs?.excludeRecent === 'boolean' ? savedPrefs.excludeRecent : true
+)
+const budgetCeiling = ref<number>(hasSavedBudgetCeiling ? savedPrefs.budgetCeiling : 60)
+const budgetMode = ref<'custom' | 'unlimited'>(
+  savedPrefs?.budgetMode === 'unlimited' ? 'unlimited' : 'custom'
+)
 
 // Roulette state
 const isSpinning = ref(false)
@@ -47,6 +64,18 @@ const tickerMenu = ref<EnrichedMenu | null>(null)
 const tickStep = ref(0)
 const totalSpinSteps = 18
 const showAllMatchingModal = ref(false)
+
+// Modal scroll lock & focus management
+const modalSheetRef = ref<HTMLElement | null>(null)
+const closeBtnRef = ref<HTMLButtonElement | null>(null)
+let lastFocusedElement: HTMLElement | null = null
+let prevBodyOverflow = ''
+let isBodyLocked = false
+let skipRestoreFocus = false
+
+const selectableRestaurants = computed(() =>
+  restaurantsStore.activeRestaurants.filter((r) => !SYSTEM_RESTAURANT_NAMES.has(r.name))
+)
 
 function savePrefs() {
   try {
@@ -79,7 +108,15 @@ async function loadRouletteData() {
       return
     }
 
-    const activeRestaurants = restaurantsStore.activeRestaurants
+    const activeRestaurants = selectableRestaurants.value
+    if (
+      selectedRestaurantId.value !== null &&
+      !activeRestaurants.some((r) => r.id === selectedRestaurantId.value)
+    ) {
+      selectedRestaurantId.value = null
+      savePrefs()
+    }
+
     if (activeRestaurants.length === 0) {
       allMenus.value = []
       return
@@ -106,7 +143,7 @@ async function loadRouletteData() {
     allMenus.value = fulfilledMenus.filter((m) => m.is_active && m.price > 0)
 
     const remaining = budgetStore.summary?.remaining_today
-    if (remaining !== undefined && remaining > 0 && !savedPrefs?.budgetCeiling) {
+    if (remaining !== undefined && remaining > 0 && !hasSavedBudgetCeiling) {
       budgetCeiling.value = remaining
     }
   } catch (err: any) {
@@ -154,6 +191,65 @@ const eligibleMenus = computed(() => {
   })
 })
 
+const emptyFilterState = computed(() => {
+  const restaurantMenus =
+    selectedRestaurantId.value !== null
+      ? allMenus.value.filter((m) => m.restaurant_id === selectedRestaurantId.value)
+      : allMenus.value
+  const selectedRestaurantName =
+    selectedRestaurantId.value !== null
+      ? selectableRestaurants.value.find((r) => r.id === selectedRestaurantId.value)?.name || 'ร้านที่เลือก'
+      : null
+  const afterBudget =
+    budgetMode.value === 'custom'
+      ? restaurantMenus.filter((m) => m.price <= budgetCeiling.value)
+      : restaurantMenus
+
+  if (selectedRestaurantId.value !== null && restaurantMenus.length === 0) {
+    return {
+      title: 'ร้านที่เลือกยังไม่มีเมนูพร้อมสุ่ม',
+      message: `ร้าน "${selectedRestaurantName}" ยังไม่มีเมนูที่เปิดขายหรือมีราคามากกว่า 0 บาท`,
+      showBudgetFixes: false,
+      minPrice: null as number | null,
+      showIncludeRecent: false,
+      showAllRestaurants: true,
+    }
+  }
+
+  if (budgetMode.value === 'custom' && restaurantMenus.length > 0 && afterBudget.length === 0) {
+    const minPrice = Math.min(...restaurantMenus.map((m) => m.price))
+    const scopeLabel = selectedRestaurantName ? `ของร้าน "${selectedRestaurantName}"` : 'ในรายการทั้งหมด'
+    return {
+      title: 'ไม่พบเมนูภายใต้เพดานงบประมาณนี้',
+      message: `เพดานงบ ${formatTHB(budgetCeiling.value)} ต่ำกว่าเมนูที่ถูกที่สุด${scopeLabel} (${formatTHB(minPrice)})`,
+      showBudgetFixes: true,
+      minPrice,
+      showIncludeRecent: false,
+      showAllRestaurants: selectedRestaurantId.value !== null,
+    }
+  }
+
+  if (excludeRecent.value && afterBudget.length > 0) {
+    return {
+      title: 'เมนูที่เข้าเงื่อนไขเพิ่งถูกบันทึกไปแล้ว',
+      message: `พบ ${afterBudget.length} เมนูที่ตรงกับร้านและงบประมาณ แต่ถูกยกเว้นเพราะเพิ่งรับประทานในช่วงที่ผ่านมา`,
+      showBudgetFixes: false,
+      minPrice: null as number | null,
+      showIncludeRecent: true,
+      showAllRestaurants: selectedRestaurantId.value !== null,
+    }
+  }
+
+  return {
+    title: 'ไม่พบเมนูที่ตรงกับเงื่อนไข',
+    message: 'ลองปรับเพดานงบประมาณ เปลี่ยนร้านอาหาร หรือล้างตัวกรองทั้งหมด',
+    showBudgetFixes: budgetMode.value === 'custom',
+    minPrice: null as number | null,
+    showIncludeRecent: excludeRecent.value,
+    showAllRestaurants: selectedRestaurantId.value !== null,
+  }
+})
+
 const recommendationReason = computed(() => {
   if (!selectedResult.value) return { label: '', icon: 'pi pi-compass' }
   const remaining = budgetStore.summary?.remaining_today || 0
@@ -172,13 +268,14 @@ const recommendationReason = computed(() => {
 })
 
 const budgetFitStatus = computed(() => {
-  if (!selectedResult.value) return { fits: true, label: '' }
+  if (!selectedResult.value) return { fits: true, neutral: false, label: '' }
   const remaining = budgetStore.summary?.remaining_today || 0
   const daily = budgetStore.summary?.daily_budget || 0
 
   if (daily <= 0) {
     return {
       fits: true,
+      neutral: true,
       label: 'ยังไม่ได้ตั้งงบประมาณรายวัน',
     }
   }
@@ -187,6 +284,7 @@ const budgetFitStatus = computed(() => {
     const leftAfter = remaining - selectedResult.value.price
     return {
       fits: true,
+      neutral: false,
       label: `อยู่ในงบวันนี้ (คงเหลือหลังมื้อนี้ ${formatTHB(leftAfter)})`,
     }
   }
@@ -194,6 +292,7 @@ const budgetFitStatus = computed(() => {
   const over = selectedResult.value.price - remaining
   return {
     fits: false,
+    neutral: false,
     label: `เกินงบคงเหลือ ${formatTHB(over)}`,
   }
 })
@@ -206,6 +305,11 @@ const stageKey = computed(() => {
 
 const spinProgressPercent = computed(() => {
   return Math.min(100, Math.round((tickStep.value / totalSpinSteps) * 100))
+})
+
+const slipCode = computed(() => {
+  if (!selectedResult.value) return '0000'
+  return String(selectedResult.value.id).padStart(4, '0')
 })
 
 const prefersReducedMotion = () => {
@@ -221,15 +325,74 @@ function clearSpinTimer() {
   }
 }
 
+function unlockBodyScroll() {
+  if (isBodyLocked) {
+    document.body.style.overflow = prevBodyOverflow
+    isBodyLocked = false
+  }
+}
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return []
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null)
+}
+
+watch(showAllMatchingModal, async (isOpen) => {
+  if (isOpen) {
+    lastFocusedElement =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (!isBodyLocked) {
+      prevBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      isBodyLocked = true
+    }
+    await nextTick()
+    closeBtnRef.value?.focus()
+  } else {
+    unlockBodyScroll()
+    if (!skipRestoreFocus) {
+      await nextTick()
+      if (lastFocusedElement && lastFocusedElement.isConnected) {
+        lastFocusedElement.focus()
+      }
+    }
+    skipRestoreFocus = false
+    lastFocusedElement = null
+  }
+})
+
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && showAllMatchingModal.value) {
+  if (!showAllMatchingModal.value) return
+  if (e.key === 'Escape') {
     showAllMatchingModal.value = false
+    return
+  }
+  if (e.key === 'Tab') {
+    const focusables = getFocusableElements(modalSheetRef.value)
+    if (focusables.length === 0) return
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    const active = document.activeElement as HTMLElement | null
+    if (e.shiftKey) {
+      if (!active || active === first || !modalSheetRef.value?.contains(active)) {
+        e.preventDefault()
+        last.focus()
+      }
+    } else if (!active || active === last || !modalSheetRef.value?.contains(active)) {
+      e.preventDefault()
+      first.focus()
+    }
   }
 }
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
   clearSpinTimer()
+  unlockBodyScroll()
 })
 
 function spinRoulette() {
@@ -285,12 +448,17 @@ function spinRoulette() {
 }
 
 function acceptMenu(menu: EnrichedMenu) {
+  if (showAllMatchingModal.value) {
+    skipRestoreFocus = true
+    showAllMatchingModal.value = false
+  }
   router.push({
     path: '/expenses/add',
     query: {
       restaurant_id: menu.restaurant_id,
       menu_id: menu.id,
       price: menu.price,
+      category: inferCategoryFromName(menu.name),
     },
   })
 }
@@ -298,6 +466,22 @@ function acceptMenu(menu: EnrichedMenu) {
 function raiseBudget(amount: number) {
   budgetMode.value = 'custom'
   budgetCeiling.value += amount
+  savePrefs()
+}
+
+function setBudgetToMin(minPrice: number) {
+  budgetMode.value = 'custom'
+  budgetCeiling.value = Math.ceil(minPrice)
+  savePrefs()
+}
+
+function resetRestaurantFilter() {
+  selectedRestaurantId.value = null
+  savePrefs()
+}
+
+function includeRecentMenus() {
+  excludeRecent.value = false
   savePrefs()
 }
 
@@ -309,7 +493,8 @@ function clearFilters() {
 }
 
 function getCategoryStyle(name: string) {
-  const cat = inferCategoryFromName(name)
+  const rawCat = inferCategoryFromName(name)
+  const cat = rawCat === 'online' ? 'other' : rawCat
   const color = CATEGORY_COLORS[cat] || CATEGORY_COLORS.other
   return {
     category: cat,
@@ -330,13 +515,9 @@ function toggleExcludeRecent() {
   <div class="roulette-page">
     <!-- Header -->
     <div class="roulette-header stagger-enter" style="--stagger: 0">
-      <div class="header-icon-badge" aria-hidden="true">
-        <CategoryIcon name="shuffle" :size="20" />
-      </div>
-      <div>
-        <h1 class="page-title">สุ่มเมนูอาหาร</h1>
-        <p class="page-sub">คัดเลือกเมนูจากร้านในโรงอาหารตามงบประมาณและเงื่อนไขของคุณ</p>
-      </div>
+      <p class="editorial-eyebrow">ตัดสินใจมื้อกลางวัน</p>
+      <h1 class="page-title">สุ่มเมนูอาหาร</h1>
+      <p class="page-sub">คัดเลือกเมนูจากร้านในโรงอาหารตามงบประมาณและเงื่อนไขของคุณ</p>
     </div>
 
     <!-- Error State -->
@@ -395,6 +576,7 @@ function toggleExcludeRecent() {
               type="button"
               class="preset-btn tabular-nums"
               :class="{ 'btn-active': budgetMode === 'custom' && budgetCeiling === 40 }"
+              :aria-pressed="budgetMode === 'custom' && budgetCeiling === 40"
               @click="budgetMode = 'custom'; budgetCeiling = 40; savePrefs()"
             >
               ฿40
@@ -403,6 +585,7 @@ function toggleExcludeRecent() {
               type="button"
               class="preset-btn tabular-nums"
               :class="{ 'btn-active': budgetMode === 'custom' && budgetCeiling === 50 }"
+              :aria-pressed="budgetMode === 'custom' && budgetCeiling === 50"
               @click="budgetMode = 'custom'; budgetCeiling = 50; savePrefs()"
             >
               ฿50
@@ -411,6 +594,7 @@ function toggleExcludeRecent() {
               type="button"
               class="preset-btn tabular-nums"
               :class="{ 'btn-active': budgetMode === 'custom' && budgetCeiling === 60 }"
+              :aria-pressed="budgetMode === 'custom' && budgetCeiling === 60"
               @click="budgetMode = 'custom'; budgetCeiling = 60; savePrefs()"
             >
               ฿60
@@ -420,6 +604,7 @@ function toggleExcludeRecent() {
               type="button"
               class="preset-btn btn-remaining tabular-nums"
               :class="{ 'btn-active': budgetMode === 'custom' && budgetCeiling === budgetStore.summary?.remaining_today }"
+              :aria-pressed="budgetMode === 'custom' && budgetCeiling === budgetStore.summary?.remaining_today"
               @click="budgetMode = 'custom'; budgetCeiling = budgetStore.summary?.remaining_today || 50; savePrefs()"
             >
               ตามงบคงเหลือ (฿{{ budgetStore.summary?.remaining_today }})
@@ -428,6 +613,7 @@ function toggleExcludeRecent() {
               type="button"
               class="preset-btn"
               :class="{ 'btn-active': budgetMode === 'unlimited' }"
+              :aria-pressed="budgetMode === 'unlimited'"
               @click="budgetMode = 'unlimited'; savePrefs()"
             >
               ไม่จำกัด
@@ -442,16 +628,18 @@ function toggleExcludeRecent() {
               type="button"
               class="rf-chip"
               :class="{ 'rf-active': selectedRestaurantId === null }"
+              :aria-pressed="selectedRestaurantId === null"
               @click="selectedRestaurantId = null; savePrefs()"
             >
               ทุกร้าน
             </button>
             <button
-              v-for="r in restaurantsStore.activeRestaurants"
+              v-for="r in selectableRestaurants"
               :key="r.id"
               type="button"
               class="rf-chip"
               :class="{ 'rf-active': selectedRestaurantId === r.id }"
+              :aria-pressed="selectedRestaurantId === r.id"
               @click="selectedRestaurantId = r.id; savePrefs()"
             >
               {{ r.name }}
@@ -483,17 +671,51 @@ function toggleExcludeRecent() {
         <div class="no-match-icon" aria-hidden="true">
           <i class="pi pi-search"></i>
         </div>
-        <h3 class="no-match-title">ไม่พบเมนูที่ตรงกับเงื่อนไข</h3>
+        <h3 class="no-match-title">{{ emptyFilterState.title }}</h3>
         <p class="no-match-sub">
-          เพดานงบประมาณ {{ formatTHB(budgetCeiling) }} อาจต่ำกว่าราคาเมนูของร้านที่เลือก
+          {{ emptyFilterState.message }}
         </p>
 
         <div class="quick-fix-row">
-          <button type="button" class="fix-btn tabular-nums" @click="raiseBudget(10)">
+          <button
+            v-if="emptyFilterState.showBudgetFixes && emptyFilterState.minPrice !== null"
+            type="button"
+            class="fix-btn tabular-nums"
+            @click="setBudgetToMin(emptyFilterState.minPrice)"
+          >
+            ปรับงบเป็น {{ formatTHB(emptyFilterState.minPrice) }}
+          </button>
+          <button
+            v-if="emptyFilterState.showBudgetFixes"
+            type="button"
+            class="fix-btn tabular-nums"
+            @click="raiseBudget(10)"
+          >
             + เพิ่มงบ ฿10
           </button>
-          <button type="button" class="fix-btn tabular-nums" @click="raiseBudget(20)">
+          <button
+            v-if="emptyFilterState.showBudgetFixes"
+            type="button"
+            class="fix-btn tabular-nums"
+            @click="raiseBudget(20)"
+          >
             + เพิ่มงบ ฿20
+          </button>
+          <button
+            v-if="emptyFilterState.showIncludeRecent"
+            type="button"
+            class="fix-btn"
+            @click="includeRecentMenus"
+          >
+            รวมเมนูที่เพิ่งรับประทาน
+          </button>
+          <button
+            v-if="emptyFilterState.showAllRestaurants"
+            type="button"
+            class="fix-btn"
+            @click="resetRestaurantFilter"
+          >
+            ดูทุกร้าน
           </button>
           <button type="button" class="fix-btn fix-clear" @click="clearFilters">
             ล้างตัวกรองทั้งหมด
@@ -529,9 +751,19 @@ function toggleExcludeRecent() {
             <span class="spinning-hint">กำลังคัดเลือกเมนูจาก {{ eligibleMenus.length }} รายการ...</span>
           </div>
 
-          <!-- Winner Result Card -->
-          <div v-else-if="stageKey === 'result' && selectedResult" key="result" class="result-card" role="region" aria-label="ผลการสุ่มอาหาร">
-            <div class="result-badge-top">
+          <!-- Winner Result Card: Authentic Editorial Canteen Meal Slip -->
+          <article
+            v-else-if="stageKey === 'result' && selectedResult"
+            key="result"
+            class="result-card meal-slip"
+            role="region"
+            aria-label="ตั๋วมื้อกลางวัน ผลการสุ่มอาหาร"
+          >
+            <div class="slip-header">
+              <div class="slip-title-block">
+                <span class="slip-label">ตั๋วมื้อกลางวัน</span>
+                <span class="slip-ref tabular-nums">NO. {{ slipCode }}</span>
+              </div>
               <span class="result-reason">
                 <i :class="recommendationReason.icon" aria-hidden="true"></i>
                 <span>{{ recommendationReason.label }}</span>
@@ -550,38 +782,65 @@ function toggleExcludeRecent() {
                 <CategoryIcon name="store" :size="15" />
                 <span>{{ selectedResult.restaurantName }}</span>
               </p>
-              <div class="result-price-tag tabular-nums">
-                {{ formatTHB(selectedResult.price) }}
+              <div class="slip-price-row">
+                <span class="slip-price-caption">ราคาต่อจาน</span>
+                <strong class="result-price-tag tabular-nums">{{ formatTHB(selectedResult.price) }}</strong>
               </div>
             </div>
 
-            <div class="budget-fit-pill" :class="budgetFitStatus.fits ? 'fit-good' : 'fit-warning'">
-              <i :class="budgetFitStatus.fits ? 'pi pi-check-circle' : 'pi pi-exclamation-circle'" aria-hidden="true"></i>
-              <span>{{ budgetFitStatus.label }}</span>
+            <div class="slip-divider" aria-hidden="true">
+              <span class="slip-cutout slip-cutout-left"></span>
+              <span class="slip-dashed-line"></span>
+              <span class="slip-cutout slip-cutout-right"></span>
             </div>
 
-            <div class="result-actions-stack">
-              <button
-                type="button"
-                class="action-btn-primary"
-                @click="acceptMenu(selectedResult)"
+            <div class="slip-footer">
+              <div
+                class="budget-fit-pill"
+                :class="
+                  budgetFitStatus.neutral
+                    ? 'fit-neutral'
+                    : budgetFitStatus.fits
+                      ? 'fit-good'
+                      : 'fit-warning'
+                "
               >
-                <i class="pi pi-check" aria-hidden="true"></i>
-                <span>เลือกเมนูนี้และบันทึกรายจ่าย</span>
-              </button>
+                <i
+                  :class="
+                    budgetFitStatus.neutral
+                      ? 'pi pi-info-circle'
+                      : budgetFitStatus.fits
+                        ? 'pi pi-check-circle'
+                        : 'pi pi-exclamation-circle'
+                  "
+                  aria-hidden="true"
+                ></i>
+                <span>{{ budgetFitStatus.label }}</span>
+              </div>
 
-              <div class="secondary-actions-row">
-                <button type="button" class="action-btn-reroll" @click="spinRoulette">
-                  <i class="pi pi-refresh" aria-hidden="true"></i>
-                  <span>สุ่มใหม่</span>
+              <div class="result-actions-stack">
+                <button
+                  type="button"
+                  class="action-btn-primary"
+                  @click="acceptMenu(selectedResult)"
+                >
+                  <i class="pi pi-check" aria-hidden="true"></i>
+                  <span>เลือกเมนูนี้และบันทึกรายจ่าย</span>
                 </button>
-                <button type="button" class="action-btn-browse" @click="showAllMatchingModal = true">
-                  <i class="pi pi-list" aria-hidden="true"></i>
-                  <span>ดูทั้งหมด ({{ eligibleMenus.length }})</span>
-                </button>
+
+                <div class="secondary-actions-row">
+                  <button type="button" class="action-btn-reroll" @click="spinRoulette">
+                    <i class="pi pi-refresh" aria-hidden="true"></i>
+                    <span>สุ่มใหม่</span>
+                  </button>
+                  <button type="button" class="action-btn-browse" @click="showAllMatchingModal = true">
+                    <i class="pi pi-list" aria-hidden="true"></i>
+                    <span>ดูทั้งหมด ({{ eligibleMenus.length }})</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          </article>
 
           <!-- Initial Pre-Spin Card -->
           <div v-else key="idle" class="pre-spin-card">
@@ -608,15 +867,16 @@ function toggleExcludeRecent() {
           @click="showAllMatchingModal = false"
           role="dialog"
           aria-modal="true"
-          aria-label="เมนูที่เข้าเกณฑ์ทั้งหมด"
+          aria-labelledby="all-matching-title"
         >
-          <div class="modal-sheet sheet-panel" @click.stop>
+          <div ref="modalSheetRef" class="modal-sheet sheet-panel" @click.stop>
             <div class="sheet-top">
               <div>
-                <h3 class="sheet-title">เมนูที่เข้าเกณฑ์ทั้งหมด</h3>
+                <h3 id="all-matching-title" class="sheet-title">เมนูที่เข้าเกณฑ์ทั้งหมด</h3>
                 <p class="sheet-sub tabular-nums">พบทั้งหมด {{ eligibleMenus.length }} รายการ</p>
               </div>
               <button
+                ref="closeBtnRef"
                 type="button"
                 class="close-btn"
                 aria-label="ปิดหน้าต่าง"
@@ -671,20 +931,8 @@ function toggleExcludeRecent() {
 
 .roulette-header {
   display: flex;
-  align-items: center;
-  gap: 0.85rem;
-}
-
-.header-icon-badge {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  background: var(--primary-light);
-  color: var(--primary-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.1rem;
 }
 
 .page-title {
@@ -1178,26 +1426,64 @@ function toggleExcludeRecent() {
   margin-top: 0.7rem;
 }
 
-/* Result card */
+/* Result card — Editorial Canteen Meal Slip (ตั๋วมื้อกลางวัน) */
 .result-card {
-  border-color: rgba(22, 62, 50, 0.25);
+  border: 1px solid rgba(22, 62, 50, 0.22);
+  border-top: 3px solid var(--primary-color);
   box-shadow: var(--shadow-md);
-  padding: 1.75rem 1.5rem;
+  padding: 0;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  text-align: left;
+  align-items: stretch;
+  position: relative;
+  overflow: visible;
 }
 
-.result-badge-top {
-  margin-bottom: 1rem;
+.slip-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 1rem 1.35rem 0.85rem;
+  background: var(--surface-subtle);
+  border-top-left-radius: calc(var(--border-radius-lg) - 3px);
+  border-top-right-radius: calc(var(--border-radius-lg) - 3px);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.slip-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.slip-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--primary-color);
+  letter-spacing: 0;
+}
+
+.slip-ref {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-light);
+  font-family: var(--font-mono);
 }
 
 .result-reason {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  background: var(--primary-light);
+  gap: 0.35rem;
+  background: var(--surface-card);
+  border: 1px solid rgba(22, 62, 50, 0.16);
   color: var(--primary-color);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
-  padding: 0.3rem 0.8rem;
+  padding: 0.28rem 0.7rem;
   border-radius: var(--border-radius-full);
 }
 
@@ -1205,17 +1491,18 @@ function toggleExcludeRecent() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-bottom: 1rem;
+  text-align: center;
+  padding: 1.5rem 1.35rem 1.15rem;
 }
 
 .result-food-icon {
-  width: 60px;
-  height: 60px;
+  width: 58px;
+  height: 58px;
   border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 0.8rem;
+  margin-bottom: 0.85rem;
 }
 
 .result-menu-name {
@@ -1223,33 +1510,102 @@ function toggleExcludeRecent() {
   font-weight: 700;
   color: var(--text-main);
   margin: 0;
-  line-height: 1.3;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
 }
 
 .result-restaurant-name {
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   color: var(--text-muted);
-  margin: 0.3rem 0 0.75rem;
+  margin: 0.35rem 0 1rem;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
 }
 
+.slip-price-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--border-radius-sm);
+  background: var(--surface-ground);
+  border: 1px solid var(--surface-border);
+}
+
+.slip-price-caption {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .result-price-tag {
-  font-size: 1.85rem;
+  font-size: 1.6rem;
   font-weight: 700;
   color: var(--primary-color);
+  line-height: 1.2;
+}
+
+.slip-divider {
+  position: relative;
+  height: 20px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 1.1rem;
+}
+
+.slip-dashed-line {
+  display: block;
+  width: 100%;
+  border-top: 1.5px dashed var(--surface-border-strong);
+}
+
+.slip-cutout {
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface-ground);
+  border: 1px solid transparent;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.slip-cutout-left {
+  left: -10px;
+  border-top-color: rgba(22, 62, 50, 0.22);
+  border-right-color: rgba(22, 62, 50, 0.22);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.slip-cutout-right {
+  right: -10px;
+  border-top-color: rgba(22, 62, 50, 0.22);
+  border-right-color: rgba(22, 62, 50, 0.22);
+  transform: translateY(-50%) rotate(-135deg);
+}
+
+.slip-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1rem;
+  padding: 0.85rem 1.35rem 1.35rem;
 }
 
 .budget-fit-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.85rem;
-  border-radius: var(--border-radius-full);
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.52rem 0.85rem;
+  border-radius: var(--border-radius-sm);
   font-size: 0.82rem;
   font-weight: 600;
-  margin-bottom: 1.4rem;
+  text-align: center;
 }
 
 .fit-good {
@@ -1264,11 +1620,17 @@ function toggleExcludeRecent() {
   border: 1px solid rgba(194, 132, 36, 0.25);
 }
 
+.fit-neutral {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--surface-border);
+}
+
 .result-actions-stack {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.6rem;
 }
 
 .action-btn-primary {
@@ -1321,7 +1683,10 @@ function toggleExcludeRecent() {
   gap: 0.4rem;
   font-family: inherit;
   min-height: 44px;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .action-btn-reroll {
@@ -1337,6 +1702,11 @@ function toggleExcludeRecent() {
 .action-btn-browse:hover {
   background: var(--surface-hover);
   border-color: var(--surface-border-strong);
+}
+
+.action-btn-reroll:active,
+.action-btn-browse:active {
+  transform: scale(0.98);
 }
 
 /* All matching modal / drawer */
@@ -1364,7 +1734,7 @@ function toggleExcludeRecent() {
   box-shadow: var(--shadow-lg);
 }
 
-@media (min-width: 640px) {
+@media (min-width: 768px) {
   .modal-overlay {
     align-items: center;
     padding: 1rem;
@@ -1400,20 +1770,26 @@ function toggleExcludeRecent() {
   background: var(--surface-subtle);
   border: 1px solid var(--surface-border);
   border-radius: 50%;
-  width: 34px;
-  height: 34px;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
   cursor: pointer;
   color: var(--text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.85rem;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  font-size: 0.9rem;
+  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .close-btn:hover {
   background: var(--surface-hover);
   color: var(--text-main);
+}
+
+.close-btn:active {
+  transform: scale(0.95);
 }
 
 .menus-scroll-list {

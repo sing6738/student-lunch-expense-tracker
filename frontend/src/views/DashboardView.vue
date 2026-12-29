@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useToast } from 'primevue/usetoast'
 import { useAuthStore } from '@/stores/auth'
 import { useBudgetStore } from '@/stores/budget'
 import { useExpensesStore } from '@/stores/expenses'
@@ -8,11 +9,16 @@ import { useAnalyticsStore } from '@/stores/analytics'
 import { useFormat } from '@/composables/useFormat'
 import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import { getCategoryMeta } from '@/utils/constants'
+import { getBangkokHour } from '@/utils/date'
 import CategoryIcon from '@/components/common/CategoryIcon.vue'
 import Button from 'primevue/button'
 
+const DASHBOARD_FETCH_COUNT = 20
+const SYSTEM_RESTAURANT_NAMES = new Set(['สั่งของออนไลน์', 'Telegram Bot'])
+
 const router = useRouter()
-const { formatTHB, formatDateTH } = useFormat()
+const toast = useToast()
+const { formatTHB, formatNumberTH, formatDateTH, formatDateShortTH } = useFormat()
 const authStore = useAuthStore()
 const budgetStore = useBudgetStore()
 const expensesStore = useExpensesStore()
@@ -22,19 +28,69 @@ const loading = ref(true)
 const budgetFailed = ref(false)
 const expensesFailed = ref(false)
 const analyticsFailed = ref(false)
+const weeklyTrendLoaded = ref(false)
 const settingBudget = ref(false)
 
 const retryingBudget = ref(false)
 const retryingExpenses = ref(false)
+const retryingAnalytics = ref(false)
 const syncingOffline = ref(false)
 
 async function handleSyncOffline() {
+  if (syncingOffline.value) return
   syncingOffline.value = true
   try {
-    await expensesStore.syncQueue()
-    await loadDashboardData()
+    const result = await expensesStore.syncQueue()
+    const synced = result?.synced ?? 0
+    const remaining = result?.remaining ?? 0
+    const dropped = (result as { dropped?: number })?.dropped ?? 0
+
+    if (synced > 0 && remaining === 0 && dropped === 0) {
+      toast.add({
+        severity: 'success',
+        summary: 'ซิงค์ข้อมูลสำเร็จ',
+        detail: `ส่งรายการออฟไลน์ ${synced} รายการขึ้นระบบแล้ว`,
+        life: 3500,
+      })
+    } else if (dropped > 0 && remaining === 0) {
+      toast.add({
+        severity: 'warn',
+        summary: synced > 0 ? 'ซิงค์เสร็จสิ้นบางรายการ' : 'ไม่สามารถซิงค์รายการได้',
+        detail:
+          synced > 0
+            ? `ส่งแล้ว ${synced} รายการ และนำรายการที่ไม่ถูกต้องออก ${dropped} รายการ`
+            : `นำรายการที่ไม่ถูกต้องออก ${dropped} รายการ กรุณาตรวจสอบและบันทึกใหม่`,
+        life: 4500,
+      })
+    } else if (remaining > 0) {
+      toast.add({
+        severity: 'warn',
+        summary: 'ซิงค์ได้บางส่วน',
+        detail:
+          dropped > 0
+            ? `ส่งแล้ว ${synced} รายการ, นำออก ${dropped} รายการ, เหลือรอส่ง ${remaining} รายการ`
+            : `ส่งแล้ว ${synced} รายการ เหลือรอส่งอีก ${remaining} รายการ`,
+        life: 4500,
+      })
+    } else {
+      toast.add({
+        severity: 'info',
+        summary: 'ไม่มีรายการรอซิงค์',
+        detail: 'ข้อมูลทั้งหมดเป็นปัจจุบันแล้ว',
+        life: 2500,
+      })
+    }
+
+    if (synced > 0 || dropped > 0) {
+      await loadDashboardData()
+    }
   } catch {
-    // stay in queue
+    toast.add({
+      severity: 'error',
+      summary: 'ซิงค์ข้อมูลไม่สำเร็จ',
+      detail: 'กรุณาตรวจสอบสัญญาณอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง',
+      life: 3500,
+    })
   } finally {
     syncingOffline.value = false
   }
@@ -43,7 +99,7 @@ async function handleSyncOffline() {
 const todayDateStr = computed(() => formatDateTH(new Date()))
 
 const greeting = computed(() => {
-  const hour = new Date().getHours()
+  const hour = getBangkokHour()
   const name = authStore.user?.username || 'ผู้ใช้งาน'
   if (hour < 11) return `สวัสดีตอนเช้า, ${name}`
   if (hour < 14) return `ได้เวลามื้อเที่ยง, ${name}`
@@ -59,14 +115,16 @@ async function loadDashboardData() {
 
   const results = await Promise.allSettled([
     budgetStore.fetchBudgetSummary(),
-    expensesStore.fetchExpenses({ per_page: 6 }),
+    expensesStore.fetchExpenses({ per_page: DASHBOARD_FETCH_COUNT }),
     analyticsStore.fetchSummary(),
+    analyticsStore.fetchTrend({ days: 7 }),
     expensesStore.refreshOfflineQueueCount(),
   ])
 
   if (results[0].status === 'rejected') budgetFailed.value = true
   if (results[1].status === 'rejected') expensesFailed.value = true
   if (results[2].status === 'rejected') analyticsFailed.value = true
+  weeklyTrendLoaded.value = results[3].status === 'fulfilled'
 
   loading.value = false
 }
@@ -86,12 +144,27 @@ async function retryBudget() {
 async function retryExpenses() {
   retryingExpenses.value = true
   try {
-    await expensesStore.fetchExpenses({ per_page: 6 })
+    await expensesStore.fetchExpenses({ per_page: DASHBOARD_FETCH_COUNT })
     expensesFailed.value = false
   } catch {
     expensesFailed.value = true
   } finally {
     retryingExpenses.value = false
+  }
+}
+
+async function retryAnalytics() {
+  if (retryingAnalytics.value) return
+  retryingAnalytics.value = true
+  try {
+    const results = await Promise.allSettled([
+      analyticsStore.fetchSummary(),
+      analyticsStore.fetchTrend({ days: 7 }),
+    ])
+    analyticsFailed.value = results[0].status === 'rejected'
+    weeklyTrendLoaded.value = results[1].status === 'fulfilled'
+  } finally {
+    retryingAnalytics.value = false
   }
 }
 
@@ -116,6 +189,17 @@ const heroAmountTarget = computed(() => {
 
 const animatedHeroAmount = useAnimatedNumber(heroAmountTarget, { duration: 460 })
 const animatedSpentToday = useAnimatedNumber(spentToday, { duration: 420 })
+
+const spentMonthTarget = computed(() => analyticsStore.summary?.spent_month ?? 0)
+const totalExpensesTarget = computed(() => analyticsStore.summary?.total_expenses ?? 0)
+const spentWeekTarget = computed(() => {
+  if (!weeklyTrendLoaded.value || !analyticsStore.trend?.amounts) return 0
+  return analyticsStore.trend.amounts.reduce((sum, val) => sum + (Number(val) || 0), 0)
+})
+
+const animatedSpentMonth = useAnimatedNumber(spentMonthTarget, { duration: 480 })
+const animatedSpentWeek = useAnimatedNumber(spentWeekTarget, { duration: 440 })
+const animatedTotalExpenses = useAnimatedNumber(totalExpensesTarget, { duration: 400 })
 
 const budgetUsagePercent = computed(() => {
   if (dailyBudget.value <= 0) return 0
@@ -159,27 +243,67 @@ const budgetFeedback = computed(() => {
   return `คงเหลือใช้ได้อีก ${formatTHB(remainingToday.value)} อยู่ในเกณฑ์ตามแผน`
 })
 
+const wishlistName = computed(() => authStore.user?.wishlist_name?.trim() || '')
+const wishlistPrice = computed(() => {
+  const price = Number(authStore.user?.wishlist_price)
+  return Number.isFinite(price) && price > 0 ? price : 0
+})
+const hasWishlist = computed(() => Boolean(wishlistName.value && wishlistPrice.value > 0))
+const todaySavings = computed(() => {
+  if (dailyBudget.value <= 0) return 0
+  return Math.max(0, remainingToday.value)
+})
+const animatedTodaySavings = useAnimatedNumber(todaySavings, { duration: 420 })
+const wishlistPercent = computed(() => {
+  if (!hasWishlist.value || wishlistPrice.value <= 0) return 0
+  return Math.min(100, (todaySavings.value / wishlistPrice.value) * 100)
+})
+const wishlistPercentLabel = computed(() => {
+  if (wishlistPercent.value <= 0) return '0%'
+  if (wishlistPercent.value < 1) return `${wishlistPercent.value.toFixed(1)}%`
+  return `${Math.round(wishlistPercent.value)}%`
+})
+const wishlistRemaining = computed(() => Math.max(0, wishlistPrice.value - todaySavings.value))
+
 function getCategoryColor(cat?: string): string {
-  return getCategoryMeta(cat).color
+  const meta = getCategoryMeta(cat)
+  // Keep Dashboard strictly inside the Warm Alabaster / Deep Forest / Mango / Coral / Slate palette
+  if (meta.key === 'online') return '#8C5B10'
+  return meta.color
 }
 
 async function handleQuickSetBudget(amount: number) {
+  if (settingBudget.value) return
   settingBudget.value = true
   try {
+    // budgetStore.updateBudget already refetches the summary once
     await budgetStore.updateBudget(amount)
-    await budgetStore.fetchBudgetSummary()
     budgetFailed.value = false
+    toast.add({
+      severity: 'success',
+      summary: 'ตั้งงบประมาณเรียบร้อย',
+      detail: `กำหนดงบรายวันเป็น ${formatTHB(amount)} แล้ว`,
+      life: 2800,
+    })
   } catch {
-    // handled in store
+    toast.add({
+      severity: 'error',
+      summary: 'ตั้งงบประมาณไม่สำเร็จ',
+      detail: budgetStore.error || 'กรุณาลองใหม่อีกครั้ง',
+      life: 3500,
+    })
   } finally {
     settingBudget.value = false
   }
 }
 
+const recentExpenses = computed(() => expensesStore.expenses.slice(0, 6))
+
 const quickReorderItems = computed(() => {
   const map = new Map<
     string,
     {
+      key: string
       menuName: string
       restaurantName: string
       restaurantId: number
@@ -187,29 +311,40 @@ const quickReorderItems = computed(() => {
       price: number
       category: string
       count: number
+      latestIndex: number
     }
   >()
 
-  for (const exp of expensesStore.expenses) {
-    if (exp.menu && exp.menu_id) {
-      const key = `${exp.restaurant_id}-${exp.menu_id}`
-      const existing = map.get(key)
-      if (existing) {
-        existing.count += 1
-      } else {
-        map.set(key, {
-          menuName: exp.menu.name,
-          restaurantName: exp.restaurant?.name || 'ร้านประจำ',
-          restaurantId: exp.restaurant_id,
-          menuId: exp.menu_id,
-          price: exp.amount,
-          category: exp.category || 'other',
-          count: 1,
-        })
-      }
+  expensesStore.expenses.forEach((exp, index) => {
+    if (!exp.menu || !exp.menu_id) return
+    if (exp.amount <= 0) return
+    const categoryKey = getCategoryMeta(exp.category).key
+    if (exp.category === 'online' || categoryKey === 'online') return
+    const restaurantName = exp.restaurant?.name?.trim() || ''
+    if (SYSTEM_RESTAURANT_NAMES.has(restaurantName)) return
+
+    const key = `${exp.restaurant_id}-${exp.menu_id}`
+    const existing = map.get(key)
+    if (existing) {
+      existing.count += 1
+    } else {
+      map.set(key, {
+        key,
+        menuName: exp.menu.name,
+        restaurantName: restaurantName || 'ร้านประจำ',
+        restaurantId: exp.restaurant_id,
+        menuId: exp.menu_id,
+        price: exp.amount,
+        category: categoryKey,
+        count: 1,
+        latestIndex: index,
+      })
     }
-  }
-  return Array.from(map.values()).slice(0, 3)
+  })
+
+  return Array.from(map.values())
+    .sort((a, b) => b.count - a.count || a.latestIndex - b.latestIndex)
+    .slice(0, 3)
 })
 
 function quickAdd(item: { restaurantId: number; menuId: number; price: number; category: string }) {
@@ -376,6 +511,44 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
           <span class="feedback-text">{{ budgetFeedback }}</span>
         </div>
 
+        <!-- Compact Wishlist Progress Strip (hairline divider, no nested card box) -->
+        <router-link
+          v-if="hasWishlist"
+          to="/profile"
+          class="wishlist-strip"
+          :aria-label="`เป้าหมาย ${wishlistName}`"
+        >
+          <div class="wishlist-row-top">
+            <span class="wishlist-title-wrap">
+              <i class="pi pi-bookmark wishlist-icon" aria-hidden="true"></i>
+              <span class="wishlist-name">{{ wishlistName }}</span>
+            </span>
+            <span class="wishlist-numbers tabular-nums">
+              <template v-if="dailyBudget > 0">
+                {{ formatTHB(animatedTodaySavings) }} / {{ formatTHB(wishlistPrice) }}
+              </template>
+              <template v-else>
+                เป้าหมาย {{ formatTHB(wishlistPrice) }}
+              </template>
+            </span>
+          </div>
+          <div v-if="dailyBudget > 0" class="wishlist-track" aria-hidden="true">
+            <div
+              class="wishlist-fill"
+              :style="{ transform: `translate3d(${wishlistPercent - 100}%, 0, 0)` }"
+            ></div>
+          </div>
+          <div class="wishlist-meta tabular-nums">
+            <span v-if="dailyBudget <= 0">ตั้งงบรายวันเพื่อคำนวณเงินออมวันนี้</span>
+            <span v-else-if="todaySavings >= wishlistPrice">งบคงเหลือวันนี้เพียงพอสำหรับเป้าหมายนี้แล้ว</span>
+            <span v-else-if="todaySavings > 0">
+              ออมได้วันนี้ {{ wishlistPercentLabel }} ของเป้าหมาย · ขาดอีก {{ formatTHB(wishlistRemaining) }}
+            </span>
+            <span v-else>วันนี้ยังไม่มีงบคงเหลือสำหรับออม</span>
+            <span class="wishlist-edit-hint">จัดการ</span>
+          </div>
+        </router-link>
+
         <div v-if="dailyBudget <= 0" class="setup-budget-box">
           <p class="setup-title">กำหนดงบประมาณรายวันเริ่มต้น</p>
           <div class="preset-buttons">
@@ -437,10 +610,10 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
         <div class="section-title-row">
           <h2 class="section-title-text">รายการที่สั่งประจำ</h2>
         </div>
-        <div class="reorder-list">
+        <TransitionGroup name="list-motion" tag="div" class="reorder-list">
           <button
             v-for="item in quickReorderItems"
-            :key="item.menuId"
+            :key="item.key"
             type="button"
             class="reorder-chip-card"
             @click="quickAdd(item)"
@@ -456,24 +629,26 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
             </span>
             <div class="reorder-chip-info">
               <span class="reorder-menu-name">{{ item.menuName }}</span>
-              <span class="reorder-shop-name">{{ item.restaurantName }}</span>
+              <span class="reorder-shop-name">
+                {{ item.restaurantName }}<template v-if="item.count > 1"> · {{ item.count }} ครั้ง</template>
+              </span>
             </div>
             <span class="reorder-price tabular-nums">{{ formatTHB(item.price) }}</span>
           </button>
-        </div>
+        </TransitionGroup>
       </section>
 
       <!-- Recent Transactions -->
       <section class="area-recent recent-expenses-section stagger-enter" style="--stagger: 3">
         <div class="section-title-row">
           <h2 class="section-title-text">รายการล่าสุด</h2>
-          <router-link v-if="expensesStore.expenses.length > 0" to="/history" class="see-all-link">
+          <router-link v-if="recentExpenses.length > 0" to="/history" class="see-all-link">
             <span>ดูทั้งหมด</span>
             <i class="pi pi-angle-right" aria-hidden="true"></i>
           </router-link>
         </div>
 
-        <div v-if="expensesFailed && expensesStore.expenses.length === 0" class="state-card error-card">
+        <div v-if="expensesFailed && recentExpenses.length === 0" class="state-card error-card">
           <div class="state-row-left">
             <i class="pi pi-exclamation-triangle state-icon-coral" aria-hidden="true"></i>
             <div class="state-text">
@@ -491,7 +666,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
           />
         </div>
 
-        <div v-else-if="expensesStore.expenses.length === 0" class="empty-expense-box">
+        <div v-else-if="recentExpenses.length === 0" class="empty-expense-box">
           <div class="empty-icon-square" aria-hidden="true">
             <CategoryIcon name="utensils" :size="24" />
           </div>
@@ -503,9 +678,9 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
           </router-link>
         </div>
 
-        <div v-else class="expenses-compact-list">
+        <TransitionGroup v-else name="list-motion" tag="div" class="expenses-compact-list">
           <button
-            v-for="exp in expensesStore.expenses"
+            v-for="exp in recentExpenses"
             :key="exp.id"
             type="button"
             class="compact-expense-item"
@@ -525,25 +700,50 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
               <div class="item-meta">
                 <span class="item-restaurant">{{ exp.restaurant?.name || 'โรงอาหาร' }}</span>
                 <span class="meta-dot" aria-hidden="true">·</span>
-                <span class="item-date">{{ new Date(exp.date).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' }) }}</span>
+                <span class="item-date">{{ formatDateShortTH(exp.date) }}</span>
               </div>
             </div>
             <div class="item-amount-wrap">
-              <span class="item-amount tabular-nums">-{{ formatTHB(exp.amount) }}</span>
+              <span class="item-amount tabular-nums">{{ exp.amount > 0 ? '-' + formatTHB(exp.amount) : formatTHB(0) }}</span>
             </div>
           </button>
-        </div>
+        </TransitionGroup>
       </section>
 
-      <!-- Secondary Monthly Summary Card -->
-      <section v-if="analyticsStore.summary && !analyticsFailed" class="area-monthly secondary-monthly-pill stagger-enter" style="--stagger: 4">
+      <!-- Secondary Monthly Summary / Retry Card -->
+      <section v-if="analyticsFailed" class="area-monthly state-card error-card stagger-enter" style="--stagger: 4">
+        <div class="state-row-left">
+          <i class="pi pi-chart-pie state-icon-coral" aria-hidden="true"></i>
+          <div class="state-text">
+            <p class="state-title-coral">ไม่สามารถโหลดสรุปยอดเดือนนี้ได้</p>
+            <p class="state-sub">กดลองใหม่เพื่อดึงข้อมูลสถิติการใช้จ่ายล่าสุด</p>
+          </div>
+        </div>
+        <Button
+          label="ลองใหม่"
+          icon="pi pi-refresh"
+          size="small"
+          :loading="retryingAnalytics"
+          class="p-button-outlined"
+          @click="retryAnalytics"
+        />
+      </section>
+
+      <section v-else-if="analyticsStore.summary" class="area-monthly secondary-monthly-pill stagger-enter" style="--stagger: 4">
         <div class="pill-left">
           <div class="pill-icon-wrap" aria-hidden="true">
             <i class="pi pi-chart-pie"></i>
           </div>
           <div class="pill-text">
             <span class="pill-label">ยอดสะสมเดือนนี้</span>
-            <span class="pill-value tabular-nums">{{ formatTHB(analyticsStore.summary.spent_month || 0) }}</span>
+            <span class="pill-value tabular-nums">{{ formatTHB(animatedSpentMonth) }}</span>
+            <div class="pill-meta tabular-nums">
+              <template v-if="weeklyTrendLoaded">
+                <span>7 วันล่าสุด {{ formatTHB(animatedSpentWeek) }}</span>
+                <span class="meta-dot" aria-hidden="true">·</span>
+              </template>
+              <span>ทั้งหมด {{ formatNumberTH(Math.round(animatedTotalExpenses)) }} รายการ</span>
+            </div>
           </div>
         </div>
         <router-link to="/analytics" class="pill-link">
@@ -714,9 +914,10 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 
 .budget-figures {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 1rem;
+  gap: 0.75rem 1rem;
   margin-bottom: 1.15rem;
 }
 
@@ -848,6 +1049,100 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   flex-shrink: 0;
 }
 
+/* Compact Wishlist Progress Strip (hairline only, zero nested card box) */
+.wishlist-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.95rem;
+  padding: 0.85rem 0.25rem 0.15rem;
+  border-top: 1px solid var(--surface-border);
+  border-radius: 0 0 var(--border-radius-sm) var(--border-radius-sm);
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.wishlist-strip:hover {
+  background-color: var(--surface-subtle);
+}
+
+.wishlist-strip:active {
+  transform: scale(0.985);
+}
+
+.wishlist-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.wishlist-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.wishlist-icon {
+  font-size: 0.82rem;
+  color: var(--mango-dark);
+  flex-shrink: 0;
+}
+
+.wishlist-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wishlist-numbers {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  flex-shrink: 0;
+}
+
+.wishlist-track {
+  width: 100%;
+  height: 5px;
+  background-color: var(--surface-subtle);
+  border-radius: var(--border-radius-full);
+  overflow: hidden;
+}
+
+.wishlist-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--border-radius-full);
+  background-color: var(--mango-accent);
+  transition: transform 520ms var(--ease-out-expo);
+  will-change: transform;
+}
+
+.wishlist-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.65rem;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.wishlist-edit-hint {
+  font-weight: 600;
+  color: var(--primary-color);
+  flex-shrink: 0;
+}
+
 /* Setup budget box */
 .setup-budget-box {
   margin-top: 1rem;
@@ -864,6 +1159,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 
 .preset-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 
@@ -1127,6 +1423,16 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 .reorder-shop-name {
   font-size: 0.74rem;
   color: var(--text-muted);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (min-width: 860px) {
+  .reorder-menu-name,
+  .reorder-shop-name {
+    max-width: none;
+  }
 }
 
 .reorder-price {
@@ -1134,6 +1440,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   font-weight: 700;
   color: var(--primary-color);
   margin-left: 0.35rem;
+  flex-shrink: 0;
 }
 
 /* Recent expenses */
@@ -1244,7 +1551,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .compact-expense-item:active {
-  transform: scale(0.99);
+  transform: scale(0.985);
 }
 
 .item-details {
@@ -1271,11 +1578,22 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
+  min-width: 0;
+}
+
+.item-restaurant {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.item-date {
+  flex-shrink: 0;
 }
 
 .meta-dot {
   opacity: 0.6;
+  flex-shrink: 0;
 }
 
 .item-amount-wrap {
@@ -1292,8 +1610,10 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 /* Secondary monthly summary card */
 .secondary-monthly-pill {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0.65rem;
   background: var(--surface-card);
   border: 1px solid var(--surface-border);
   border-radius: var(--border-radius);
@@ -1306,6 +1626,8 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   display: flex;
   align-items: center;
   gap: 0.7rem;
+  min-width: 0;
+  flex: 1;
 }
 
 .pill-icon-wrap {
@@ -1323,6 +1645,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 .pill-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .pill-label {
@@ -1331,9 +1654,20 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
 }
 
 .pill-value {
-  font-size: 1rem;
+  font-size: 1.04rem;
   font-weight: 700;
   color: var(--text-main);
+  line-height: 1.25;
+}
+
+.pill-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.35rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.15rem;
 }
 
 .pill-link {
@@ -1347,11 +1681,16 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   min-height: 36px;
   padding: 0 0.5rem;
   border-radius: var(--border-radius-xs);
-  transition: background-color var(--transition-fast);
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .pill-link:hover {
   background: var(--primary-light);
+}
+
+.pill-link:active {
+  transform: scale(0.985);
 }
 
 /* Error & Offline State Cards */
@@ -1373,6 +1712,7 @@ function quickAdd(item: { restaurantId: number; menuId: number; price: number; c
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  width: 100%;
 }
 
 .state-row-left {

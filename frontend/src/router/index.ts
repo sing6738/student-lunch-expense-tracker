@@ -26,12 +26,16 @@ const router = createRouter({
   routes,
   scrollBehavior(to, _from, savedPosition) {
     // Wait for the out-in page transition leave phase before scrolling
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const delay = reducedMotion ? 0 : 160
     return new Promise((resolve) => {
       setTimeout(() => {
         if (savedPosition) resolve(savedPosition)
-        else if (to.hash) resolve({ el: to.hash, behavior: 'smooth' })
+        else if (to.hash) resolve({ el: to.hash, behavior: reducedMotion ? 'instant' : 'smooth' })
         else resolve({ top: 0, behavior: 'instant' })
-      }, 160)
+      }, delay)
     })
   }
 })

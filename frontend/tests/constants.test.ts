@@ -5,6 +5,8 @@ import {
   getCategoryMeta,
   inferCategoryFromName,
   EXPENSE_CATEGORIES,
+  SYSTEM_RESTAURANT_NAMES,
+  isSystemRestaurantName,
 } from '../src/utils/constants.ts'
 
 describe('category normalization and helpers', () => {
@@ -47,5 +49,13 @@ describe('category normalization and helpers', () => {
 
   it('includes online category in EXPENSE_CATEGORIES', () => {
     assert.ok(EXPENSE_CATEGORIES.some((c) => c.value === 'online'))
+  })
+
+  it('identifies reserved system restaurant names case-insensitively', () => {
+    assert.deepEqual([...SYSTEM_RESTAURANT_NAMES], ['สั่งของออนไลน์', 'Telegram Bot'])
+    assert.equal(isSystemRestaurantName('สั่งของออนไลน์'), true)
+    assert.equal(isSystemRestaurantName('  telegram bot  '), true)
+    assert.equal(isSystemRestaurantName('ข้าวราดแกง'), false)
+    assert.equal(isSystemRestaurantName(null), false)
   })
 })

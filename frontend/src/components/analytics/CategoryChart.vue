@@ -14,6 +14,7 @@ interface CategoryData {
 
 interface Props {
   data: CategoryData[]
+  rangeLabel?: string
 }
 
 const props = defineProps<Props>()
@@ -89,8 +90,8 @@ const chartOptions = computed(() => ({
 <template>
   <div class="chart-wrapper">
     <div v-if="!hasData" class="chart-empty">
-      <i class="pi pi-chart-pie"></i>
-      <p>ยังไม่มีข้อมูลหมวดหมู่รายจ่ายในเดือนนี้</p>
+      <i class="pi pi-chart-pie" aria-hidden="true"></i>
+      <p>{{ rangeLabel ? `ยังไม่มีข้อมูลหมวดหมู่รายจ่าย (${rangeLabel})` : 'ยังไม่มีข้อมูลหมวดหมู่รายจ่ายในช่วงเวลานี้' }}</p>
     </div>
     <div v-else class="chart-container">
       <Doughnut :data="chartData" :options="chartOptions" />

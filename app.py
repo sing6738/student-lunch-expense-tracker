@@ -1,4 +1,5 @@
 import csv
+import math
 import os
 import io
 from datetime import date, datetime, timedelta
@@ -25,14 +26,40 @@ from sqlalchemy import extract, func
 
 from config import Config, resolve_database_uri, is_production_env
 from forms import BudgetForm, ExpenseForm, LoginForm, RegisterForm, ProfileForm, OnlineOrderForm, MonthlyBudgetForm
-from models import EXPENSE_CATEGORIES, Expense, Menu, Restaurant, User, db, OnlineOrder, MonthlyBudget, bangkok_today
+from models import (
+    EXPENSE_CATEGORIES,
+    SYSTEM_RESTAURANT_NAMES,
+    Expense,
+    Menu,
+    Restaurant,
+    User,
+    db,
+    OnlineOrder,
+    MonthlyBudget,
+    bangkok_today,
+)
 from sqlalchemy.orm import joinedload, contains_eager
 
 
 csrf = CSRFProtect()
 migrate = Migrate()
 
-# Simple in-memory cache for menu/restaurant data
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+SYSTEM_RESTAURANT_NAMES_LOWER = {name.lower() for name in SYSTEM_RESTAURANT_NAMES}
+
+
+def _sanitize_csv_cell(value):
+    text = "" if value is None else str(value)
+    if text and text[0] in CSV_FORMULA_PREFIXES:
+        return "'" + text
+    return text
+
+
+def _is_system_restaurant_name(name):
+    return (name or "").strip().lower() in SYSTEM_RESTAURANT_NAMES_LOWER
+
+
+# Simple in-memory cache for menu/restaurant data (plain dicts, never detached ORM instances)
 # Invalidate by calling _invalidate_menu_cache()
 _menu_cache = {"payload": None, "restaurants": None}
 
@@ -173,15 +200,21 @@ def create_app():
 def register_error_handlers(app):
     @app.errorhandler(404)
     def not_found_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": {"code": "NOT_FOUND", "message": "ไม่พบเส้นทาง API"}}), 404
         return render_template("errors/404.html"), 404
 
     @app.errorhandler(500)
     def internal_error(error):
         db.session.rollback()
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": {"code": "INTERNAL_ERROR", "message": "เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์"}}), 500
         return render_template("errors/500.html"), 500
 
     @app.errorhandler(CSRFError)
     def handle_csrf_error(e):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": {"code": "CSRF_ERROR", "message": "คำขอไม่ถูกต้องหรือหมดอายุ"}}), 400
         flash("เซสชั่นหมดอายุ กรุณารีเฟรชหน้าแล้วลองใหม่อีกครั้ง", "danger")
         return redirect(request.url)
 
@@ -232,10 +265,14 @@ def current_user():
     return db.session.get(User, user_id)
 
 
-def get_menu_payload():
-    if _menu_cache["payload"] is not None:
-        return _menu_cache["payload"]
-    restaurants = Restaurant.query.order_by(Restaurant.name.asc()).all()
+def _refresh_menu_cache():
+    restaurants = (
+        Restaurant.query
+        .options(joinedload(Restaurant.menus))
+        .filter(~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES))
+        .order_by(Restaurant.name.asc())
+        .all()
+    )
     payload = {
         str(restaurant.id): [
             {"id": menu.id, "name": menu.menu_name, "price": menu.price}
@@ -243,18 +280,25 @@ def get_menu_payload():
         ]
         for restaurant in restaurants
     }
+    plain_restaurants = [{"id": r.id, "name": r.name} for r in restaurants]
     _menu_cache["payload"] = payload
-    _menu_cache["restaurants"] = restaurants
+    _menu_cache["restaurants"] = plain_restaurants
+    return payload, plain_restaurants
+
+
+def get_menu_payload():
+    if _menu_cache["payload"] is not None:
+        return _menu_cache["payload"]
+    payload, _ = _refresh_menu_cache()
     return payload
 
 
 def _get_cached_restaurants():
-    """Get cached restaurants list, or fetch and cache if empty."""
+    """Get cached restaurants as plain dicts, or fetch and cache if empty."""
     if _menu_cache["restaurants"] is not None:
         return _menu_cache["restaurants"]
-    restaurants = Restaurant.query.order_by(Restaurant.name.asc()).all()
-    _menu_cache["restaurants"] = restaurants
-    return restaurants
+    _, plain_restaurants = _refresh_menu_cache()
+    return plain_restaurants
 
 
 def _invalidate_menu_cache():
@@ -265,9 +309,9 @@ def _invalidate_menu_cache():
 
 def populate_expense_form_choices(form):
     restaurants = _get_cached_restaurants()
-    form.restaurant_id.choices = [(restaurant.id, restaurant.name) for restaurant in restaurants]
+    form.restaurant_id.choices = [(r["id"], r["name"]) for r in restaurants]
 
-    selected_restaurant_id = form.restaurant_id.data or (restaurants[0].id if restaurants else 0)
+    selected_restaurant_id = form.restaurant_id.data or (restaurants[0]["id"] if restaurants else 0)
     menus = Menu.query.filter_by(restaurant_id=selected_restaurant_id).order_by(Menu.menu_name.asc()).all()
     form.menu_id.choices = [(menu.id, menu.menu_name) for menu in menus]
 
@@ -501,24 +545,39 @@ def register_routes(app):
                 wishlist_price = request.form.get("wishlist_price")
                 daily_budget = request.form.get("daily_budget")
                 try:
-                    if daily_budget and str(daily_budget).strip():
+                    new_daily_budget = None
+                    update_daily_budget = False
+                    if daily_budget is not None and str(daily_budget).strip():
                         val = float(daily_budget)
-                        if val < 0:
+                        if not math.isfinite(val) or val < 0:
                             raise ValueError("งบประมาณต้องไม่ติดลบ")
-                        user.daily_budget = val
-                    else:
-                        user.daily_budget = 100.0
-                    
-                    if wishlist_name and str(wishlist_name).strip():
-                        user.wishlist_name = wishlist_name.strip()
+                        new_daily_budget = val
+                        update_daily_budget = True
+
+                    new_wishlist_name = None
+                    new_wishlist_price = None
+                    update_wishlist = False
+                    if wishlist_name is not None and str(wishlist_name).strip():
+                        cleaned_name = wishlist_name.strip()
+                        if len(cleaned_name) > 100:
+                            raise ValueError("ชื่อเป้าหมายต้องไม่เกิน 100 ตัวอักษร")
                         price_val = float(wishlist_price) if wishlist_price and str(wishlist_price).strip() else 0.0
-                        if price_val < 0:
+                        if not math.isfinite(price_val) or price_val < 0:
                             raise ValueError("ราคาเป้าหมายต้องไม่ติดลบ")
-                        user.wishlist_price = price_val
+                        new_wishlist_name = cleaned_name
+                        new_wishlist_price = price_val
+                        update_wishlist = True
+
+                    if update_daily_budget:
+                        user.daily_budget = new_daily_budget
+                    if update_wishlist:
+                        user.wishlist_name = new_wishlist_name
+                        user.wishlist_price = new_wishlist_price
                     db.session.commit()
                     flash("ตั้งเป้าหมายและงบรายวันเรียบร้อยแล้ว", "success")
                 except ValueError as e:
-                    msg = str(e) if "ไม่ติดลบ" in str(e) else "ราคาหรืองบไม่ถูกต้อง"
+                    db.session.rollback()
+                    msg = str(e) if ("ไม่ติดลบ" in str(e) or "ไม่เกิน" in str(e)) else "ราคาหรืองบไม่ถูกต้อง"
                     flash(msg, "danger")
             return redirect(url_for("dashboard"))
 
@@ -536,7 +595,7 @@ def register_routes(app):
         latest_expenses = (
             Expense.query.filter_by(user_id=user.id)
             .options(joinedload(Expense.menu).joinedload(Menu.restaurant))
-            .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+            .order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc())
             .limit(10)
             .all()
         )
@@ -670,7 +729,7 @@ def register_routes(app):
                     db.session.rollback()
                     return jsonify({"ok": False, "message": "ข้อมูลไม่ถูกต้องทั้งหมด"}), 400
 
-                if price < 0:
+                if not math.isfinite(price) or price < 0:
                     db.session.rollback()
                     return jsonify({"ok": False, "message": "ราคาต้องไม่ติดลบ"}), 400
 
@@ -697,7 +756,7 @@ def register_routes(app):
                         menu_id=menu.id,
                         price=price,
                         category=category,
-                        note=(item.get("note") or "").strip() or None,
+                        note=(item.get("note") or "").strip()[:200] or None,
                         expense_date=exp_date,
                     )
                 )
@@ -708,7 +767,12 @@ def register_routes(app):
             flash(f"บันทึก {len(expenses_to_add)} รายการเรียบร้อยแล้ว", "success")
             return jsonify({"ok": True, "redirect": url_for("dashboard")})
                 
-        restaurants = Restaurant.query.order_by(Restaurant.name.asc()).all()
+        restaurants = (
+            Restaurant.query
+            .filter(~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES))
+            .order_by(Restaurant.name.asc())
+            .all()
+        )
         return render_template("add_multi_expenses.html", menus_by_restaurant=get_menu_payload(), categories=EXPENSE_CATEGORIES, restaurants=restaurants)
 
     @app.route("/expenses/<int:expense_id>/edit", methods=["GET", "POST"])
@@ -776,12 +840,17 @@ def register_routes(app):
         if category and category in EXPENSE_CATEGORIES:
             query = query.filter(Expense.category == category)
 
-        pagination = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc()).paginate(
+        pagination = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc()).paginate(
             page=page,
             per_page=app.config["ITEMS_PER_PAGE"],
             error_out=False,
         )
-        restaurants = Restaurant.query.order_by(Restaurant.name.asc()).all()
+        restaurants = (
+            Restaurant.query
+            .filter(~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES))
+            .order_by(Restaurant.name.asc())
+            .all()
+        )
         return render_template(
             "history.html",
             pagination=pagination,
@@ -811,7 +880,7 @@ def register_routes(app):
         if category and category in EXPENSE_CATEGORIES:
             query = query.filter(Expense.category == category)
 
-        expenses = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc()).all()
+        expenses = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc()).all()
 
         output = io.StringIO()
         output.write("\ufeff")  # BOM for Excel
@@ -820,9 +889,9 @@ def register_routes(app):
         for exp in expenses:
             writer.writerow([
                 exp.expense_date.strftime("%d/%m/%Y"),
-                exp.menu.restaurant.name,
-                exp.menu.menu_name,
-                exp.category,
+                _sanitize_csv_cell(exp.menu.restaurant.name),
+                _sanitize_csv_cell(exp.menu.menu_name),
+                _sanitize_csv_cell(exp.category),
                 f"{exp.price:.2f}",
             ])
 
@@ -865,6 +934,9 @@ def register_routes(app):
         # รองรับการดู/แก้ไขเดือนอื่น
         year = request.args.get("year", today.year, type=int)
         month = request.args.get("month", today.month, type=int)
+        if year is None or month is None or not (1900 <= year <= 2100) or not (1 <= month <= 12):
+            flash("ปีหรือเดือนไม่ถูกต้อง แสดงข้อมูลเดือนปัจจุบันแทน", "warning")
+            year, month = today.year, today.month
 
         mb = get_or_create_monthly_budget(user.id, year, month)
         form = MonthlyBudgetForm(obj=mb)
@@ -1032,7 +1104,7 @@ def register_routes(app):
         if status:
             query = query.filter(OnlineOrder.status == status)
 
-        pagination = query.order_by(OnlineOrder.order_date.desc(), OnlineOrder.created_at.desc()).paginate(
+        pagination = query.order_by(OnlineOrder.order_date.desc(), OnlineOrder.created_at.desc(), OnlineOrder.id.desc()).paginate(
             page=page,
             per_page=app.config["ITEMS_PER_PAGE"],
             error_out=False,
@@ -1235,6 +1307,8 @@ def register_routes(app):
                 if order.expense_id:
                     expense = db.session.get(Expense, order.expense_id)
                     if expense:
+                        expense.price = total_price
+                        expense.expense_date = order.order_date
                         expense.note = " | ".join(note_parts)[:200]
                     else:
                         expense = Expense(
@@ -1270,7 +1344,13 @@ def register_routes(app):
     @app.route("/manage-menus")
     @login_required
     def manage_menus():
-        restaurants = Restaurant.query.options(joinedload(Restaurant.menus)).order_by(Restaurant.name.asc()).all()
+        restaurants = (
+            Restaurant.query
+            .options(joinedload(Restaurant.menus))
+            .filter(~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES))
+            .order_by(Restaurant.name.asc())
+            .all()
+        )
         return render_template("manage_menu.html", restaurants=restaurants)
 
     @app.route("/restaurants/add", methods=["POST"])
@@ -1279,6 +1359,10 @@ def register_routes(app):
         name = request.form.get("name", "").strip()
         if not name:
             flash("กรุณากรอกชื่อร้านอาหาร", "danger")
+        elif len(name) > 100:
+            flash("ชื่อร้านอาหารต้องไม่เกิน 100 ตัวอักษร", "danger")
+        elif _is_system_restaurant_name(name):
+            flash("ไม่สามารถใช้ชื่อร้านอาหารของระบบได้", "danger")
         else:
             existing = Restaurant.query.filter(func.lower(Restaurant.name) == name.lower()).first()
             if existing:
@@ -1297,9 +1381,16 @@ def register_routes(app):
         restaurant = db.session.get(Restaurant, restaurant_id)
         if not restaurant:
             abort(404)
+        if _is_system_restaurant_name(restaurant.name):
+            flash("ไม่สามารถแก้ไขร้านอาหารของระบบได้", "danger")
+            return redirect(url_for("manage_menus"))
         name = request.form.get("name", "").strip()
         if not name:
             flash("กรุณากรอกชื่อร้านอาหาร", "danger")
+        elif len(name) > 100:
+            flash("ชื่อร้านอาหารต้องไม่เกิน 100 ตัวอักษร", "danger")
+        elif _is_system_restaurant_name(name):
+            flash("ไม่สามารถเปลี่ยนชื่อเป็นร้านอาหารของระบบได้", "danger")
         else:
             existing = Restaurant.query.filter(func.lower(Restaurant.name) == name.lower(), Restaurant.id != restaurant_id).first()
             if existing:
@@ -1317,6 +1408,9 @@ def register_routes(app):
         restaurant = db.session.get(Restaurant, restaurant_id)
         if not restaurant:
             abort(404)
+        if _is_system_restaurant_name(restaurant.name):
+            flash("ไม่สามารถลบร้านอาหารของระบบได้", "danger")
+            return redirect(url_for("manage_menus"))
         in_use = Expense.query.join(Menu).filter(Menu.restaurant_id == restaurant_id).first()
         if in_use:
             flash("ไม่สามารถลบร้านอาหารนี้ได้ เนื่องจากมีบันทึกการใช้งานในระบบแล้ว", "danger")
@@ -1333,15 +1427,23 @@ def register_routes(app):
         restaurant = db.session.get(Restaurant, restaurant_id)
         if not restaurant:
             abort(404)
+        if _is_system_restaurant_name(restaurant.name):
+            flash("ไม่สามารถเพิ่มเมนูในร้านอาหารของระบบได้", "danger")
+            return redirect(url_for("manage_menus"))
         menu_name = request.form.get("menu_name", "").strip()
-        price_val = request.form.get("price", "0")
+        price_val = request.form.get("price", "")
         try:
-            price = float(price_val)
-        except ValueError:
-            price = 0.0
+            price = float(str(price_val).strip())
+            if not math.isfinite(price):
+                raise ValueError("non-finite")
+        except (ValueError, TypeError):
+            flash("ราคาเมนูต้องเป็นตัวเลขที่ถูกต้อง", "danger")
+            return redirect(url_for("manage_menus"))
 
         if not menu_name:
             flash("กรุณากรอกชื่อเมนู", "danger")
+        elif len(menu_name) > 100:
+            flash("ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร", "danger")
         elif price < 0:
             flash("ราคาเมนูต้องไม่ต่ำกว่า 0 บาท", "danger")
         else:
@@ -1365,15 +1467,23 @@ def register_routes(app):
         menu = db.session.get(Menu, menu_id)
         if not menu:
             abort(404)
+        if menu.restaurant and _is_system_restaurant_name(menu.restaurant.name):
+            flash("ไม่สามารถแก้ไขเมนูของระบบได้", "danger")
+            return redirect(url_for("manage_menus"))
         menu_name = request.form.get("menu_name", "").strip()
-        price_val = request.form.get("price", "0")
+        price_val = request.form.get("price", "")
         try:
-            price = float(price_val)
-        except ValueError:
-            price = 0.0
+            price = float(str(price_val).strip())
+            if not math.isfinite(price):
+                raise ValueError("non-finite")
+        except (ValueError, TypeError):
+            flash("ราคาเมนูต้องเป็นตัวเลขที่ถูกต้อง", "danger")
+            return redirect(url_for("manage_menus"))
 
         if not menu_name:
             flash("กรุณากรอกชื่อเมนู", "danger")
+        elif len(menu_name) > 100:
+            flash("ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร", "danger")
         elif price < 0:
             flash("ราคาเมนูต้องไม่ต่ำกว่า 0 บาท", "danger")
         else:
@@ -1398,6 +1508,9 @@ def register_routes(app):
         menu = db.session.get(Menu, menu_id)
         if not menu:
             abort(404)
+        if menu.restaurant and _is_system_restaurant_name(menu.restaurant.name):
+            flash("ไม่สามารถลบเมนูของระบบได้", "danger")
+            return redirect(url_for("manage_menus"))
         in_use = Expense.query.filter_by(menu_id=menu_id).first()
         if in_use:
             flash("ไม่สามารถลบเมนูนี้ได้ เนื่องจากมีบันทึกการใช้งานในระบบแล้ว", "danger")

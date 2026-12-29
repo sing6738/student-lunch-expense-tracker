@@ -26,21 +26,30 @@ const { value: field, errorMessage } = useField<number | null>('menu_id')
 
 const menus = ref<Menu[]>([])
 const loading = ref(false)
+let fetchSeq = 0
 
 watch(
   () => props.restaurantId,
   async (restaurantId) => {
+    const seq = ++fetchSeq
+    menus.value = []
+
     if (restaurantId) {
       loading.value = true
       try {
-        menus.value = await restaurantsStore.fetchMenus(restaurantId)
+        const list = await restaurantsStore.fetchMenus(restaurantId)
+        if (seq !== fetchSeq) return
+        menus.value = list
       } catch {
+        if (seq !== fetchSeq) return
         menus.value = []
       } finally {
-        loading.value = false
+        if (seq === fetchSeq) {
+          loading.value = false
+        }
       }
     } else {
-      menus.value = []
+      loading.value = false
     }
 
     if (props.modelValue && !menus.value.find(m => m.id === props.modelValue)) {
@@ -76,6 +85,7 @@ function clearSelection(): void {
       filterBy="name"
       :showClear="!props.disabled"
       :loading="loading"
+      aria-label="เลือกเมนูอาหาร"
       class="selector-control"
       @change="handleSelect($event.value)"
       @clear="clearSelection"

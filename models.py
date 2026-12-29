@@ -146,6 +146,7 @@ class Menu(db.Model):
 
 
 EXPENSE_CATEGORIES = ["อาหาร", "เครื่องดื่ม", "ของว่าง", "สั่งของออนไลน์"]
+SYSTEM_RESTAURANT_NAMES = ("สั่งของออนไลน์", "Telegram Bot")
 
 
 class Expense(db.Model):

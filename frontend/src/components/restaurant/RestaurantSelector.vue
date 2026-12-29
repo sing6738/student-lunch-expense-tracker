@@ -51,6 +51,7 @@ function clearSelection(): void {
       :filter="true"
       filterBy="name"
       :showClear="!props.disabled"
+      aria-label="เลือกร้านอาหาร"
       class="selector-control"
       @change="handleSelect($event.value)"
       @clear="clearSelection"

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useExpensesStore } from '@/stores/expenses'
 import { useRestaurantsStore } from '@/stores/restaurants'
 import { useBudgetStore } from '@/stores/budget'
 import { EXPENSE_CATEGORIES, inferCategoryFromName } from '@/utils/constants'
-import { formatDateInput } from '@/utils/date'
+import { formatDateShortTH, getBangkokTodayStr } from '@/utils/date'
 import { formatTHB } from '@/utils/currency'
 import { useAnimatedNumber } from '@/composables/useAnimatedNumber'
 import type { ExpenseCategory, ExpenseFormData } from '@/types/expense'
@@ -21,11 +21,12 @@ interface DraftItem {
   key: number
   restaurant_id: number | null
   menu_id: number | null
-  amount: number
+  amount: number | null
   category: ExpenseCategory
   note: string
   menus: Menu[]
   loadingMenus: boolean
+  menuFetchSeq: number
 }
 
 const router = useRouter()
@@ -45,13 +46,27 @@ function createEmptyItem(): DraftItem {
     note: '',
     menus: [],
     loadingMenus: false,
+    menuFetchSeq: 0,
   }
 }
 
-const date = ref<string>(formatDateInput(new Date()))
+const date = ref<string>(getBangkokTodayStr())
 const items = ref<DraftItem[]>([createEmptyItem(), createEmptyItem()])
 const submitting = ref(false)
 const formError = ref('')
+const isShaking = ref(false)
+let shakeTimer: ReturnType<typeof setTimeout> | null = null
+
+function triggerValidationShake() {
+  isShaking.value = false
+  nextTick(() => {
+    isShaking.value = true
+    if (shakeTimer) clearTimeout(shakeTimer)
+    shakeTimer = setTimeout(() => {
+      isShaking.value = false
+    }, 460)
+  })
+}
 
 onMounted(() => {
   Promise.allSettled([
@@ -60,19 +75,32 @@ onMounted(() => {
   ])
 })
 
+onUnmounted(() => {
+  if (shakeTimer) clearTimeout(shakeTimer)
+})
+
 async function onRestaurantChange(item: DraftItem, restaurantId: number | null) {
+  const seq = ++item.menuFetchSeq
   item.restaurant_id = restaurantId
   item.menu_id = null
   item.menus = []
-  if (!restaurantId) return
+  if (!restaurantId) {
+    item.loadingMenus = false
+    return
+  }
 
   item.loadingMenus = true
   try {
-    item.menus = await restaurantsStore.fetchMenus(restaurantId)
+    const list = await restaurantsStore.fetchMenus(restaurantId)
+    if (seq !== item.menuFetchSeq) return
+    item.menus = list
   } catch {
+    if (seq !== item.menuFetchSeq) return
     item.menus = []
   } finally {
-    item.loadingMenus = false
+    if (seq === item.menuFetchSeq) {
+      item.loadingMenus = false
+    }
   }
 }
 
@@ -95,22 +123,48 @@ function removeRow(index: number) {
 }
 
 const totalAmount = computed(() =>
-  items.value.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+  items.value.reduce((sum, item) => sum + (Number.isFinite(Number(item.amount)) ? Number(item.amount) : 0), 0)
 )
 const animatedTotalAmount = useAnimatedNumber(totalAmount, { duration: 300 })
 
+const todayStr = computed(() => getBangkokTodayStr())
+const isTodaySelected = computed(() => date.value === todayStr.value)
+const hasBudgetSummary = computed(() => budgetStore.summary !== null)
+const hasConfiguredBudget = computed(() => (budgetStore.summary?.daily_budget ?? 0) > 0)
 const currentRemaining = computed(() => budgetStore.summary?.remaining_today ?? 0)
-const projectedRemaining = computed(() => currentRemaining.value - totalAmount.value)
+const projectedRemaining = computed(() => {
+  if (!hasConfiguredBudget.value) return 0
+  if (!isTodaySelected.value) return currentRemaining.value
+  return currentRemaining.value - totalAmount.value
+})
 const animatedProjectedRemaining = useAnimatedNumber(projectedRemaining, { duration: 300 })
+const isProjectedOver = computed(() => hasConfiguredBudget.value && isTodaySelected.value && projectedRemaining.value < 0)
+
+const nonTodayLabel = computed(() => {
+  const formatted = date.value ? formatDateShortTH(date.value) : ''
+  return formatted
+    ? `รายการวันที่ ${formatted} · ไม่กระทบงบวันนี้`
+    : 'ยังไม่ได้เลือกวันที่ · กรุณาระบุวันที่จ่าย'
+})
 
 async function handleSubmit() {
+  if (submitting.value) return
   formError.value = ''
-  const invalidIndex = items.value.findIndex(
-    item => !item.restaurant_id || !item.menu_id || !item.amount || item.amount <= 0
-  )
+
+  if (!date.value || !date.value.trim()) {
+    formError.value = 'กรุณาระบุวันที่จ่าย'
+    triggerValidationShake()
+    return
+  }
+
+  const invalidIndex = items.value.findIndex(item => {
+    const val = Number(item.amount)
+    return !item.restaurant_id || !item.menu_id || !Number.isFinite(val) || val <= 0
+  })
 
   if (invalidIndex !== -1) {
     formError.value = `กรุณากรอกร้านค้า เมนู และจำนวนเงินของรายการที่ ${invalidIndex + 1} ให้ครบถ้วน`
+    triggerValidationShake()
     return
   }
 
@@ -120,12 +174,35 @@ async function handleSubmit() {
     amount: Number(item.amount),
     category: item.category,
     date: date.value,
-    note: item.note.trim() || undefined,
+    note: item.note.trim().slice(0, 200) || undefined,
   }))
 
   submitting.value = true
   try {
     await expensesStore.addExpensesBatch(payload)
+
+    if (expensesStore.lastBatchSavedOffline) {
+      if (isTodaySelected.value && budgetStore.summary) {
+        budgetStore.summary.spent_today += totalAmount.value
+        if (hasConfiguredBudget.value) {
+          const updatedRemaining = budgetStore.summary.remaining_today - totalAmount.value
+          budgetStore.summary.remaining_today = updatedRemaining
+          budgetStore.summary.is_over_budget = updatedRemaining < 0
+        } else {
+          budgetStore.summary.is_over_budget = false
+        }
+      }
+
+      toast.add({
+        severity: 'info',
+        summary: 'บันทึกในคิวออฟไลน์แล้ว',
+        detail: `เก็บ ${payload.length} รายการไว้ในเครื่องแล้ว ข้อมูลจะซิงค์อัตโนมัติเมื่อออนไลน์`,
+        life: 4000
+      })
+      router.push('/')
+      return
+    }
+
     await budgetStore.fetchBudgetSummary().catch(() => {})
     toast.add({
       severity: 'success',
@@ -135,7 +212,8 @@ async function handleSubmit() {
     })
     router.push('/')
   } catch (err: any) {
-    formError.value = err.response?.data?.error?.message || err.message || 'ไม่สามารถบันทึกรายการได้'
+    formError.value = err.response?.data?.error?.message || expensesStore.error || err.message || 'ไม่สามารถบันทึกรายการได้'
+    triggerValidationShake()
   } finally {
     submitting.value = false
   }
@@ -147,7 +225,7 @@ async function handleSubmit() {
     <div class="page-header-row">
       <div class="page-header-left">
         <button type="button" class="back-link-btn" aria-label="ย้อนกลับ" @click="router.back()">
-          <i class="pi pi-arrow-left"></i>
+          <i class="pi pi-arrow-left" aria-hidden="true"></i>
         </button>
         <div>
           <h1 class="page-title">บันทึกหลายรายการ</h1>
@@ -156,12 +234,14 @@ async function handleSubmit() {
       </div>
 
       <router-link to="/expenses/add" class="single-link-pill">
-        <i class="pi pi-plus"></i>
+        <i class="pi pi-plus" aria-hidden="true"></i>
         <span>แบบรายการเดียว</span>
       </router-link>
     </div>
 
-    <Message v-if="formError" severity="error" :closable="false">{{ formError }}</Message>
+    <Message v-if="formError" severity="error" :closable="false" :class="{ 'shake-error': isShaking }">
+      {{ formError }}
+    </Message>
 
     <div class="app-card date-bar">
       <div class="form-group date-field">
@@ -187,14 +267,17 @@ async function handleSubmit() {
               size="small"
               text
               severity="danger"
+              :aria-label="`ลบรายการที่ ${index + 1}`"
+              :disabled="submitting"
               @click="removeRow(index)"
             />
           </div>
 
           <div class="item-grid">
             <div class="form-group">
-              <label class="form-label">ร้านอาหาร *</label>
+              <label :for="`multi-restaurant-${item.key}`" class="form-label">ร้านอาหาร *</label>
               <Select
+                :inputId="`multi-restaurant-${item.key}`"
                 :modelValue="item.restaurant_id"
                 :options="restaurantsStore.activeRestaurants"
                 optionLabel="name"
@@ -208,8 +291,9 @@ async function handleSubmit() {
             </div>
 
             <div class="form-group">
-              <label class="form-label">เมนู *</label>
+              <label :for="`multi-menu-${item.key}`" class="form-label">เมนู *</label>
               <Select
+                :inputId="`multi-menu-${item.key}`"
                 :modelValue="item.menu_id"
                 :options="item.menus"
                 optionLabel="name"
@@ -232,8 +316,9 @@ async function handleSubmit() {
             </div>
 
             <div class="form-group">
-              <label class="form-label">จำนวนเงิน (บาท) *</label>
+              <label :for="`multi-amount-${item.key}`" class="form-label">จำนวนเงิน (บาท) *</label>
               <InputNumber
+                :inputId="`multi-amount-${item.key}`"
                 v-model="item.amount"
                 :min="0"
                 :max="10000"
@@ -244,8 +329,9 @@ async function handleSubmit() {
             </div>
 
             <div class="form-group">
-              <label class="form-label">หมวดหมู่</label>
+              <label :for="`multi-category-${item.key}`" class="form-label">หมวดหมู่</label>
               <Select
+                :inputId="`multi-category-${item.key}`"
                 v-model="item.category"
                 :options="EXPENSE_CATEGORIES"
                 optionLabel="label"
@@ -256,8 +342,19 @@ async function handleSubmit() {
           </div>
 
           <div class="form-group note-group">
-            <label class="form-label">โน้ตช่วยจำ (ถ้ามี)</label>
-            <InputText v-model="item.note" placeholder="เช่น เพิ่มไข่ดาว, หวานน้อย" class="full-control" />
+            <div class="note-label-row">
+              <label :for="`multi-note-${item.key}`" class="form-label">โน้ตช่วยจำ (ถ้ามี)</label>
+              <span class="char-counter tabular-nums" :class="{ 'char-counter-limit': item.note.length >= 200 }">
+                {{ item.note.length }}/200
+              </span>
+            </div>
+            <InputText
+              :id="`multi-note-${item.key}`"
+              v-model="item.note"
+              maxlength="200"
+              placeholder="เช่น เพิ่มไข่ดาว, หวานน้อย"
+              class="full-control"
+            />
           </div>
         </div>
       </TransitionGroup>
@@ -267,33 +364,97 @@ async function handleSubmit() {
         label="เพิ่มอีกรายการ"
         icon="pi pi-plus"
         class="p-button-outlined add-row-btn"
+        :disabled="submitting"
         @click="addRow"
       />
 
-      <div class="app-card app-card--tinted budget-preview" v-if="budgetStore.summary">
-        <div class="preview-row">
-          <span>งบคงเหลือปัจจุบัน</span>
-          <span class="tabular-nums">{{ formatTHB(currentRemaining) }}</span>
+      <Transition name="stage-fade" mode="out-in">
+        <div
+          v-if="!hasBudgetSummary && !budgetStore.loading"
+          key="budget-unavailable"
+          class="app-card budget-preview budget-preview-muted"
+        >
+          <div class="preview-note">
+            <i class="pi pi-info-circle" aria-hidden="true"></i>
+            <span>ไม่สามารถโหลดข้อมูลงบวันนี้ได้ · สามารถบันทึกรายการได้ตามปกติ</span>
+          </div>
         </div>
-        <div class="preview-row">
-          <span>หลังบันทึก {{ items.length }} รายการ</span>
-          <span
-            class="tabular-nums font-bold"
-            :class="projectedRemaining < 0 ? 'text-danger' : 'text-primary'"
-          >
-            {{ formatTHB(animatedProjectedRemaining) }}
-          </span>
+
+        <div
+          v-else-if="hasBudgetSummary && !hasConfiguredBudget"
+          key="budget-unset"
+          class="app-card budget-preview budget-preview-muted"
+        >
+          <div class="preview-note">
+            <i class="pi pi-info-circle" aria-hidden="true"></i>
+            <span>ยังไม่ได้ตั้งงบรายวัน สามารถบันทึกรายการได้ตามปกติ หรือ</span>
+            <router-link to="/budget" class="budget-inline-link">ตั้งงบรายวัน</router-link>
+          </div>
         </div>
-      </div>
+
+        <div
+          v-else-if="hasConfiguredBudget && !isTodaySelected"
+          key="non-today"
+          class="app-card budget-preview budget-preview-muted"
+        >
+          <div class="preview-note">
+            <i class="pi pi-calendar" aria-hidden="true"></i>
+            <span>{{ nonTodayLabel }}</span>
+          </div>
+          <div class="preview-row">
+            <span class="preview-muted-label">งบคงเหลือวันนี้ (ไม่เปลี่ยนแปลง)</span>
+            <span class="tabular-nums font-bold text-primary">{{ formatTHB(currentRemaining) }}</span>
+          </div>
+        </div>
+
+        <div
+          v-else-if="hasConfiguredBudget"
+          key="today"
+          class="app-card app-card--tinted budget-preview"
+          :class="{ 'budget-preview-over': isProjectedOver }"
+        >
+          <div class="preview-row">
+            <span>งบคงเหลือปัจจุบัน</span>
+            <span class="tabular-nums">{{ formatTHB(currentRemaining) }}</span>
+          </div>
+          <div class="preview-row">
+            <span>หักรวมชุดนี้ ({{ items.length }} รายการ)</span>
+            <span class="tabular-nums text-danger">-{{ formatTHB(totalAmount) }}</span>
+          </div>
+          <div class="preview-divider"></div>
+          <div class="preview-row">
+            <span>หลังบันทึก {{ items.length }} รายการ</span>
+            <span
+              class="tabular-nums font-bold"
+              :class="isProjectedOver ? 'text-danger' : 'text-primary'"
+            >
+              {{ formatTHB(animatedProjectedRemaining) }}
+            </span>
+          </div>
+          <div v-if="isProjectedOver" class="preview-over-note">
+            <i class="pi pi-info-circle" aria-hidden="true"></i>
+            <span>ยอดรวมชุดนี้เกินงบรายวัน {{ formatTHB(Math.abs(projectedRemaining)) }}</span>
+          </div>
+        </div>
+      </Transition>
 
       <div class="submit-actions">
-        <Button type="button" label="ยกเลิก" severity="secondary" class="p-button-outlined" @click="router.back()" />
+        <Button
+          type="button"
+          label="ยกเลิก"
+          severity="secondary"
+          class="p-button-outlined"
+          :disabled="submitting"
+          @click="router.back()"
+        />
         <Button
           type="submit"
           :label="`บันทึกทั้งหมด (${formatTHB(totalAmount)})`"
           icon="pi pi-check"
           :loading="submitting"
+          :disabled="submitting"
           class="submit-all-btn"
+          :class="{ 'shake-error': isShaking }"
         />
       </div>
     </form>
@@ -317,6 +478,7 @@ async function handleSubmit() {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .back-link-btn {
@@ -331,6 +493,15 @@ async function handleSubmit() {
   cursor: pointer;
   color: var(--text-main);
   flex-shrink: 0;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.back-link-btn:hover {
+  background: var(--surface-hover);
+}
+
+.back-link-btn:active {
+  transform: scale(0.95);
 }
 
 .page-title {
@@ -359,6 +530,15 @@ async function handleSubmit() {
   text-decoration: none;
   min-height: 44px;
   white-space: nowrap;
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.single-link-pill:hover {
+  background: var(--surface-hover);
+}
+
+.single-link-pill:active {
+  transform: scale(0.97);
 }
 
 .date-bar {
@@ -436,6 +616,10 @@ async function handleSubmit() {
   gap: 0.85rem;
 }
 
+.item-grid > .form-group {
+  min-width: 0;
+}
+
 @media (min-width: 600px) {
   .item-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -448,6 +632,23 @@ async function handleSubmit() {
 
 .note-group {
   margin-top: 0.15rem;
+}
+
+.note-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.char-counter {
+  font-size: 0.75rem;
+  color: var(--text-light);
+}
+
+.char-counter-limit {
+  color: var(--warning-coral);
+  font-weight: 600;
 }
 
 .menu-opt {
@@ -470,14 +671,60 @@ async function handleSubmit() {
 .budget-preview {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.45rem;
   font-size: 0.9rem;
+}
+
+.budget-preview-muted {
+  background: var(--surface-subtle);
+  border-color: var(--surface-border);
+}
+
+.budget-preview-over {
+  background: var(--warning-coral-light);
+  border-color: rgba(200, 50, 43, 0.28);
+}
+
+.preview-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-size: 0.83rem;
+  color: var(--text-muted);
+}
+
+.preview-muted-label {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.budget-inline-link {
+  color: var(--primary-color);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.preview-divider {
+  height: 1px;
+  background-color: var(--surface-border);
+  margin: 0.1rem 0;
+}
+
+.preview-over-note {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--warning-coral);
+  margin-top: 0.15rem;
 }
 
 .preview-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.5rem;
 }
 
 .font-bold {

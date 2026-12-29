@@ -8,29 +8,51 @@ export const useOrdersStore = defineStore('orders', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
+  let fetchSeq = 0
+
   async function fetchOrders() {
+    const seq = ++fetchSeq
     loading.value = true
     error.value = null
     try {
       const res = await ordersApi.list()
-      orders.value = res.data.data ?? []
-      return orders.value
+      const data = res.data.data ?? []
+      if (seq === fetchSeq) {
+        orders.value = data
+      }
+      return data
     } catch (err: any) {
-      error.value = err.response?.data?.error?.message || 'โหลดรายการสั่งซื้อไม่สำเร็จ'
+      if (seq === fetchSeq) {
+        error.value = err.response?.data?.error?.message || 'โหลดรายการสั่งซื้อไม่สำเร็จ'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (seq === fetchSeq) {
+        loading.value = false
+      }
     }
   }
 
   async function addOrder(data: OnlineOrderFormData) {
-    const res = await ordersApi.create(data)
-    return res.data.data?.id
+    error.value = null
+    try {
+      const res = await ordersApi.create(data)
+      return res.data.data?.id
+    } catch (err: any) {
+      error.value = err.response?.data?.error?.message || 'เพิ่มรายการสั่งซื้อไม่สำเร็จ'
+      throw err
+    }
   }
 
   async function updateOrder(id: number, data: Partial<OnlineOrderFormData>) {
-    const res = await ordersApi.update(id, data)
-    return res.data.data
+    error.value = null
+    try {
+      const res = await ordersApi.update(id, data)
+      return res.data.data
+    } catch (err: any) {
+      error.value = err.response?.data?.error?.message || 'แก้ไขรายการสั่งซื้อไม่สำเร็จ'
+      throw err
+    }
   }
 
   // There's no dedicated /orders/:id/status route — status is just one
@@ -41,8 +63,21 @@ export const useOrdersStore = defineStore('orders', () => {
   }
 
   async function deleteOrder(id: number) {
-    await ordersApi.delete(id)
-    orders.value = orders.value.filter(o => o.id !== id)
+    error.value = null
+    try {
+      await ordersApi.delete(id)
+      orders.value = orders.value.filter(o => o.id !== id)
+    } catch (err: any) {
+      error.value = err.response?.data?.error?.message || 'ลบรายการสั่งซื้อไม่สำเร็จ'
+      throw err
+    }
+  }
+
+  function resetState() {
+    fetchSeq++
+    orders.value = []
+    loading.value = false
+    error.value = null
   }
 
   return {
@@ -53,6 +88,7 @@ export const useOrdersStore = defineStore('orders', () => {
     addOrder,
     updateOrder,
     updateStatus,
-    deleteOrder
+    deleteOrder,
+    resetState,
   }
 })

@@ -5,12 +5,14 @@ import csv
 import datetime
 import io
 import math
+import re
 import secrets
 import threading
 import time
 
 import jwt
 from flask import Blueprint, request, jsonify, current_app, Response
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from werkzeug.security import check_password_hash
@@ -25,6 +27,8 @@ from models import (
     OnlineOrder,
     TelegramLink,
     TelegramLinkCode,
+    LEGACY_TO_CANONICAL_CATEGORY,
+    SYSTEM_RESTAURANT_NAMES,
     bangkok_today,
     utc_now,
     normalize_category,
@@ -34,12 +38,25 @@ from models import (
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 
 MAX_PER_PAGE = 100
+MAX_BATCH_SIZE = 50
 MIN_PASSWORD_LENGTH = 6
 CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+SYSTEM_RESTAURANT_NAMES_LOWER = {name.lower() for name in SYSTEM_RESTAURANT_NAMES}
+CSV_CATEGORY_LABELS = {
+    'rice': 'ข้าว/อาหารจานเดียว',
+    'noodle': 'ก๋วยเตี๋ยว/เส้น',
+    'snack': 'ของว่าง/ขนม',
+    'drink': 'เครื่องดื่ม',
+    'fruit': 'ผลไม้',
+    'online': 'สั่งของออนไลน์',
+    'other': 'อื่นๆ',
+}
 
 # Lightweight thread-safe sliding-window rate limiter for auth endpoints
 _rate_limit_lock = threading.Lock()
 _rate_limit_buckets: dict[str, deque[float]] = defaultdict(deque)
+_rate_limit_last_prune = 0.0
 AUTH_RATE_LIMIT_MAX = 15
 AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
 
@@ -74,10 +91,15 @@ def _invalidate_menu_cache():
         pass
 
 
+def _is_system_restaurant_name(name: str | None) -> bool:
+    return (name or '').strip().lower() in SYSTEM_RESTAURANT_NAMES_LOWER
+
+
 def _rate_limit_auth(scope: str, limit: int = AUTH_RATE_LIMIT_MAX, window: int = AUTH_RATE_LIMIT_WINDOW_SECONDS):
     def decorator(f):
         @wraps(f)
         def wrapped(*args, **kwargs):
+            global _rate_limit_last_prune
             if current_app.config.get('TESTING') or not current_app.config.get('RATE_LIMIT_ENABLED', True):
                 return f(*args, **kwargs)
             forwarded = request.headers.get('X-Forwarded-For', '')
@@ -85,6 +107,14 @@ def _rate_limit_auth(scope: str, limit: int = AUTH_RATE_LIMIT_MAX, window: int =
             key = f"{scope}:{ip}"
             now = time.monotonic()
             with _rate_limit_lock:
+                if len(_rate_limit_buckets) > 512 or now - _rate_limit_last_prune >= window:
+                    stale_keys = [
+                        k for k, dq in _rate_limit_buckets.items()
+                        if not dq or now - dq[-1] > window
+                    ]
+                    for k in stale_keys:
+                        _rate_limit_buckets.pop(k, None)
+                    _rate_limit_last_prune = now
                 bucket = _rate_limit_buckets[key]
                 while bucket and now - bucket[0] > window:
                     bucket.popleft()
@@ -113,11 +143,36 @@ def _issue_token(user_id):
     }, get_jwt_secret(), algorithm="HS256")
 
 
+def _parse_int(value):
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a valid integer")
+    return int(value)
+
+
+def _parse_text(value, field_label, max_len, *, required=False):
+    if value is None:
+        if required:
+            return None, f"กรุณาระบุ{field_label}"
+        return None, None
+    if not isinstance(value, str):
+        return None, f"{field_label}ต้องเป็นข้อความ"
+    cleaned = value.strip()
+    if not cleaned:
+        if required:
+            return None, f"กรุณาระบุ{field_label}"
+        return None, None
+    if len(cleaned) > max_len:
+        return None, f"{field_label}ต้องไม่เกิน {max_len} ตัวอักษร"
+    return cleaned, None
+
+
 def _parse_float(value, field_label, *, allow_zero=True, allow_none=False):
     if value is None or value == '':
         if allow_none:
             return None, None
         return None, f"กรุณาระบุ{field_label}"
+    if isinstance(value, bool):
+        return None, f"{field_label}ต้องเป็นตัวเลขที่ถูกต้อง"
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -144,8 +199,8 @@ def _parse_date(value, field_label="วันที่"):
 
 def _parse_year_month(year_raw, month_raw):
     try:
-        year = int(year_raw)
-        month = int(month_raw)
+        year = _parse_int(year_raw)
+        month = _parse_int(month_raw)
     except (TypeError, ValueError):
         return None, None, "ปีหรือเดือนต้องเป็นตัวเลขที่ถูกต้อง"
     if not (1900 <= year <= 2100):
@@ -170,7 +225,7 @@ def _resolve_analytics_range(args, default_days=None, default_month=False):
     days_raw = args.get('days')
     if days_raw is not None:
         try:
-            days = int(days_raw)
+            days = _parse_int(days_raw)
         except (TypeError, ValueError):
             return None, None, "จำนวนวันต้องเป็นตัวเลขที่ถูกต้อง"
         days = max(1, min(days, 365))
@@ -197,15 +252,30 @@ def _normalize_order_status(status: str | None) -> str:
     return ORDER_STATUS_MAP.get(cleaned, ORDER_STATUS_MAP.get(cleaned.lower(), 'ordered'))
 
 
+def _parse_order_status(status, *, allow_empty=True):
+    if status is None or (isinstance(status, str) and not status.strip()):
+        if allow_empty:
+            return 'ordered', None
+        return None, "กรุณาระบุสถานะคำสั่งซื้อ"
+    if not isinstance(status, str):
+        return None, "สถานะคำสั่งซื้อไม่ถูกต้อง"
+    cleaned = status.strip()
+    mapped = ORDER_STATUS_MAP.get(cleaned, ORDER_STATUS_MAP.get(cleaned.lower()))
+    if not mapped:
+        return None, "สถานะคำสั่งซื้อไม่ถูกต้อง"
+    return mapped, None
+
+
 def _get_or_create_online_menu() -> Menu:
-    restaurant = Restaurant.query.filter_by(name="สั่งของออนไลน์").first()
+    online_name = SYSTEM_RESTAURANT_NAMES[0]
+    restaurant = Restaurant.query.filter_by(name=online_name).first()
     if not restaurant:
-        restaurant = Restaurant(name="สั่งของออนไลน์")
+        restaurant = Restaurant(name=online_name)
         db.session.add(restaurant)
         db.session.flush()
-    menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name="สั่งของออนไลน์").first()
+    menu = Menu.query.filter_by(restaurant_id=restaurant.id, menu_name=online_name).first()
     if not menu:
-        menu = Menu(restaurant_id=restaurant.id, menu_name="สั่งของออนไลน์", price=0)
+        menu = Menu(restaurant_id=restaurant.id, menu_name=online_name, price=0)
         db.session.add(menu)
         db.session.flush()
     return menu
@@ -280,12 +350,15 @@ def _apply_expense_filters(query, args):
 
     category = args.get('category', type=str)
     if category and category.strip():
-        query = query.filter(Expense.category.in_(category_filter_values(category)))
+        cleaned_cat = category.strip().lower()
+        if cleaned_cat not in LEGACY_TO_CANONICAL_CATEGORY:
+            return None, "หมวดหมู่ไม่ถูกต้อง"
+        query = query.filter(Expense.category.in_(category_filter_values(cleaned_cat)))
 
     restaurant_id_raw = args.get('restaurant_id')
     if restaurant_id_raw not in (None, ''):
         try:
-            restaurant_id = int(restaurant_id_raw)
+            restaurant_id = _parse_int(restaurant_id_raw)
         except (TypeError, ValueError):
             return None, "รหัสร้านอาหารไม่ถูกต้อง"
         query = query.join(Menu, Expense.menu_id == Menu.id).filter(Menu.restaurant_id == restaurant_id)
@@ -299,7 +372,7 @@ def _validate_expense_payload(edata, *, partial=False):
     if not partial or 'menu_id' in edata:
         menu_id_raw = edata.get('menu_id')
         try:
-            menu_id = int(menu_id_raw)
+            menu_id = _parse_int(menu_id_raw)
         except (TypeError, ValueError):
             return None, "กรุณาเลือกเมนูอาหารที่ถูกต้อง"
         menu = db.session.get(Menu, menu_id)
@@ -314,11 +387,13 @@ def _validate_expense_payload(edata, *, partial=False):
         fields['price'] = amount
 
     if not partial or 'category' in edata:
-        category = edata.get('category')
-        if not isinstance(category, str) or not category.strip():
+        raw_category = edata.get('category')
+        if not isinstance(raw_category, str) or not raw_category.strip():
             return None, "กรุณาระบุหมวดหมู่"
-        category = normalize_category(category)
-        fields['category'] = category
+        cleaned_cat = raw_category.strip().lower()
+        if cleaned_cat not in LEGACY_TO_CANONICAL_CATEGORY:
+            return None, "หมวดหมู่ไม่ถูกต้อง"
+        fields['category'] = LEGACY_TO_CANONICAL_CATEGORY[cleaned_cat]
 
     if not partial or 'date' in edata:
         expense_date, err = _parse_date(edata.get('date'), "วันที่")
@@ -327,10 +402,13 @@ def _validate_expense_payload(edata, *, partial=False):
         fields['expense_date'] = expense_date
 
     if not partial or 'note' in edata:
-        note = edata.get('note', '')
-        if note is None:
+        raw_note = edata.get('note', '')
+        if raw_note is None:
             note = ''
-        note = str(note).strip()
+        elif isinstance(raw_note, str):
+            note = raw_note.strip()
+        else:
+            return None, "หมายเหตุต้องเป็นข้อความ"
         if len(note) > 200:
             return None, "หมายเหตุต้องไม่เกิน 200 ตัวอักษร"
         fields['note'] = note
@@ -354,7 +432,9 @@ def token_required(f):
         try:
             data = jwt.decode(token, get_jwt_secret(), algorithms=["HS256"])
             user_id = data.get('user_id')
-            current_user = db.session.get(User, user_id) if user_id is not None else None
+            if user_id is None or isinstance(user_id, bool):
+                return _error("UNAUTHORIZED", "Invalid or expired token", 401)
+            current_user = db.session.get(User, user_id)
             if not current_user:
                 return _error("UNAUTHORIZED", "Invalid or expired token", 401)
         except jwt.PyJWTError:
@@ -371,15 +451,17 @@ def login():
     if err_resp:
         return err_resp
 
-    username = data.get('username')
-    password = data.get('password')
+    raw_username = data.get('username')
+    raw_password = data.get('password')
+    username = raw_username.strip() if isinstance(raw_username, str) else ''
+    password = raw_password if isinstance(raw_password, str) else ''
 
     if not username or not password:
         return _error("VALIDATION_ERROR", "กรุณากรอกชื่อผู้ใช้และรหัสผ่าน", 400)
 
-    user = User.query.filter_by(username=str(username).strip()).first()
+    user = User.query.filter(func.lower(User.username) == username.lower()).first()
 
-    if user and check_password_hash(user.password_hash, str(password)):
+    if user and check_password_hash(user.password_hash, password):
         token = _issue_token(user.id)
         return jsonify({
             "success": True,
@@ -423,13 +505,19 @@ def register():
     if not username or not password or not email:
         return _error("VALIDATION_ERROR", "กรุณากรอกข้อมูลให้ครบถ้วน", 400)
 
+    if len(username) < 3 or len(username) > 80:
+        return _error("VALIDATION_ERROR", "ชื่อผู้ใช้ต้องมีความยาวระหว่าง 3 ถึง 80 ตัวอักษร", 400)
+
+    if len(email) > 120 or not EMAIL_RE.match(email):
+        return _error("VALIDATION_ERROR", "รูปแบบอีเมลไม่ถูกต้อง หรือยาวเกิน 120 ตัวอักษร", 400)
+
     if len(password) < MIN_PASSWORD_LENGTH:
         return _error("VALIDATION_ERROR", f"รหัสผ่านต้องมีอย่างน้อย {MIN_PASSWORD_LENGTH} ตัวอักษร", 400)
 
-    if User.query.filter_by(username=username).first():
+    if User.query.filter(func.lower(User.username) == username.lower()).first():
         return _error("VALIDATION_ERROR", "ชื่อผู้ใช้นี้มีในระบบแล้ว", 400)
 
-    if User.query.filter_by(email=email).first():
+    if User.query.filter(func.lower(User.email) == email).first():
         return _error("VALIDATION_ERROR", "อีเมลนี้มีในระบบแล้ว", 400)
 
     try:
@@ -467,7 +555,12 @@ def logout(current_user):
 @api_bp.route('/restaurants', methods=['GET'])
 @token_required
 def get_restaurants(current_user):
-    restaurants = Restaurant.query.order_by(Restaurant.name.asc()).all()
+    restaurants = (
+        Restaurant.query
+        .filter(~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES))
+        .order_by(Restaurant.name.asc())
+        .all()
+    )
     return jsonify({
         "success": True,
         "data": [{"id": r.id, "name": r.name, "is_active": True} for r in restaurants]
@@ -481,12 +574,12 @@ def create_restaurant(current_user):
     if err_resp:
         return err_resp
 
-    name = str(data.get('name') or '').strip()
-    if not name:
-        return _error("VALIDATION_ERROR", "กรุณาระบุชื่อร้านอาหาร", 400)
-    if len(name) > 100:
-        return _error("VALIDATION_ERROR", "ชื่อร้านอาหารต้องไม่เกิน 100 ตัวอักษร", 400)
-    if Restaurant.query.filter_by(name=name).first():
+    name, err = _parse_text(data.get('name'), "ชื่อร้านอาหาร", 100, required=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+    if _is_system_restaurant_name(name):
+        return _error("FORBIDDEN", "ไม่สามารถใช้ชื่อร้านอาหารของระบบได้", 403)
+    if Restaurant.query.filter(func.lower(Restaurant.name) == name.lower()).first():
         return _error("VALIDATION_ERROR", "มีร้านอาหารชื่อนี้อยู่แล้ว", 400)
 
     try:
@@ -501,6 +594,9 @@ def create_restaurant(current_user):
     except IntegrityError:
         db.session.rollback()
         return _error("VALIDATION_ERROR", "มีร้านอาหารชื่อนี้อยู่แล้ว", 400)
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถเพิ่มร้านอาหารได้", 500)
 
 
 @api_bp.route('/restaurants/<int:id>', methods=['PUT'])
@@ -509,27 +605,39 @@ def update_restaurant(current_user, id):
     restaurant = db.session.get(Restaurant, id)
     if not restaurant:
         return _error("NOT_FOUND", "ไม่พบร้านอาหาร", 404)
+    if _is_system_restaurant_name(restaurant.name):
+        return _error("FORBIDDEN", "ไม่สามารถแก้ไขร้านอาหารของระบบได้", 403)
 
     data, err_resp = _get_json_body()
     if err_resp:
         return err_resp
 
-    name = str(data.get('name') or '').strip()
-    if not name:
-        return _error("VALIDATION_ERROR", "กรุณาระบุชื่อร้านอาหาร", 400)
-    if len(name) > 100:
-        return _error("VALIDATION_ERROR", "ชื่อร้านอาหารต้องไม่เกิน 100 ตัวอักษร", 400)
-    dup = Restaurant.query.filter(Restaurant.name == name, Restaurant.id != restaurant.id).first()
+    name, err = _parse_text(data.get('name'), "ชื่อร้านอาหาร", 100, required=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+    if _is_system_restaurant_name(name):
+        return _error("FORBIDDEN", "ไม่สามารถเปลี่ยนชื่อเป็นร้านอาหารของระบบได้", 403)
+    dup = Restaurant.query.filter(
+        func.lower(Restaurant.name) == name.lower(),
+        Restaurant.id != restaurant.id,
+    ).first()
     if dup:
         return _error("VALIDATION_ERROR", "มีร้านอาหารชื่อนี้อยู่แล้ว", 400)
 
-    restaurant.name = name
-    db.session.commit()
-    _invalidate_menu_cache()
-    return jsonify({
-        "success": True,
-        "data": {"id": restaurant.id, "name": restaurant.name, "is_active": True}
-    })
+    try:
+        restaurant.name = name
+        db.session.commit()
+        _invalidate_menu_cache()
+        return jsonify({
+            "success": True,
+            "data": {"id": restaurant.id, "name": restaurant.name, "is_active": True}
+        })
+    except IntegrityError:
+        db.session.rollback()
+        return _error("VALIDATION_ERROR", "มีร้านอาหารชื่อนี้อยู่แล้ว", 400)
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถแก้ไขร้านอาหารได้", 500)
 
 
 @api_bp.route('/restaurants/<int:id>', methods=['DELETE'])
@@ -538,6 +646,8 @@ def delete_restaurant(current_user, id):
     restaurant = db.session.get(Restaurant, id)
     if not restaurant:
         return _error("NOT_FOUND", "ไม่พบร้านอาหาร", 404)
+    if _is_system_restaurant_name(restaurant.name):
+        return _error("FORBIDDEN", "ไม่สามารถลบร้านอาหารของระบบได้", 403)
 
     has_expense = (
         db.session.query(Expense.id)
@@ -548,10 +658,14 @@ def delete_restaurant(current_user, id):
     if has_expense:
         return _error("CONFLICT", "ไม่สามารถลบร้านอาหารนี้ได้ เนื่องจากมีประวัติรายจ่ายอ้างอิงอยู่", 409)
 
-    db.session.delete(restaurant)
-    db.session.commit()
-    _invalidate_menu_cache()
-    return jsonify({"success": True, "message": "ลบร้านอาหารสำเร็จ"})
+    try:
+        db.session.delete(restaurant)
+        db.session.commit()
+        _invalidate_menu_cache()
+        return jsonify({"success": True, "message": "ลบร้านอาหารสำเร็จ"})
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถลบร้านอาหารได้", 500)
 
 
 @api_bp.route('/restaurants/<int:id>/menus', methods=['GET'])
@@ -574,22 +688,26 @@ def create_menu(current_user, id):
     restaurant = db.session.get(Restaurant, id)
     if not restaurant:
         return _error("NOT_FOUND", "ไม่พบร้านอาหาร", 404)
+    if _is_system_restaurant_name(restaurant.name):
+        return _error("FORBIDDEN", "ไม่สามารถเพิ่มเมนูในร้านอาหารของระบบได้", 403)
 
     data, err_resp = _get_json_body()
     if err_resp:
         return err_resp
 
-    name = str(data.get('name') or data.get('menu_name') or '').strip()
-    if not name:
-        return _error("VALIDATION_ERROR", "กรุณาระบุชื่อเมนู", 400)
-    if len(name) > 100:
-        return _error("VALIDATION_ERROR", "ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร", 400)
+    raw_name = data.get('name') if data.get('name') not in (None, '') else data.get('menu_name')
+    name, err = _parse_text(raw_name, "ชื่อเมนู", 100, required=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
 
     price, err = _parse_float(data.get('price'), "ราคา", allow_zero=True)
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
-    if Menu.query.filter_by(restaurant_id=restaurant.id, menu_name=name).first():
+    if Menu.query.filter(
+        Menu.restaurant_id == restaurant.id,
+        func.lower(Menu.menu_name) == name.lower(),
+    ).first():
         return _error("VALIDATION_ERROR", "มีเมนูชื่อนี้ในร้านนี้อยู่แล้ว", 400)
 
     try:
@@ -604,6 +722,9 @@ def create_menu(current_user, id):
     except IntegrityError:
         db.session.rollback()
         return _error("VALIDATION_ERROR", "มีเมนูชื่อนี้ในร้านนี้อยู่แล้ว", 400)
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถเพิ่มเมนูได้", 500)
 
 
 @api_bp.route('/menus/<int:id>', methods=['GET'])
@@ -632,20 +753,21 @@ def update_menu(current_user, id):
     m = db.session.get(Menu, id)
     if not m:
         return _error("NOT_FOUND", "ไม่พบเมนู", 404)
+    if m.restaurant and _is_system_restaurant_name(m.restaurant.name):
+        return _error("FORBIDDEN", "ไม่สามารถแก้ไขเมนูของระบบได้", 403)
 
     data, err_resp = _get_json_body()
     if err_resp:
         return err_resp
 
     if 'name' in data or 'menu_name' in data:
-        name = str(data.get('name') or data.get('menu_name') or '').strip()
-        if not name:
-            return _error("VALIDATION_ERROR", "กรุณาระบุชื่อเมนู", 400)
-        if len(name) > 100:
-            return _error("VALIDATION_ERROR", "ชื่อเมนูต้องไม่เกิน 100 ตัวอักษร", 400)
+        raw_name = data.get('name') if 'name' in data else data.get('menu_name')
+        name, err = _parse_text(raw_name, "ชื่อเมนู", 100, required=True)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
         dup = Menu.query.filter(
             Menu.restaurant_id == m.restaurant_id,
-            Menu.menu_name == name,
+            func.lower(Menu.menu_name) == name.lower(),
             Menu.id != m.id,
         ).first()
         if dup:
@@ -658,12 +780,19 @@ def update_menu(current_user, id):
             return _error("VALIDATION_ERROR", err, 400)
         m.price = price
 
-    db.session.commit()
-    _invalidate_menu_cache()
-    return jsonify({
-        "success": True,
-        "data": {"id": m.id, "restaurant_id": m.restaurant_id, "name": m.menu_name, "price": m.price, "is_active": True}
-    })
+    try:
+        db.session.commit()
+        _invalidate_menu_cache()
+        return jsonify({
+            "success": True,
+            "data": {"id": m.id, "restaurant_id": m.restaurant_id, "name": m.menu_name, "price": m.price, "is_active": True}
+        })
+    except IntegrityError:
+        db.session.rollback()
+        return _error("VALIDATION_ERROR", "มีเมนูชื่อนี้ในร้านนี้อยู่แล้ว", 400)
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถแก้ไขเมนูได้", 500)
 
 
 @api_bp.route('/menus/<int:id>', methods=['DELETE'])
@@ -672,14 +801,20 @@ def delete_menu(current_user, id):
     m = db.session.get(Menu, id)
     if not m:
         return _error("NOT_FOUND", "ไม่พบเมนู", 404)
+    if m.restaurant and _is_system_restaurant_name(m.restaurant.name):
+        return _error("FORBIDDEN", "ไม่สามารถลบเมนูของระบบได้", 403)
 
     if Expense.query.filter_by(menu_id=m.id).first():
         return _error("CONFLICT", "ไม่สามารถลบเมนูนี้ได้ เนื่องจากมีประวัติรายจ่ายอ้างอิงอยู่", 409)
 
-    db.session.delete(m)
-    db.session.commit()
-    _invalidate_menu_cache()
-    return jsonify({"success": True, "message": "ลบเมนูสำเร็จ"})
+    try:
+        db.session.delete(m)
+        db.session.commit()
+        _invalidate_menu_cache()
+        return jsonify({"success": True, "message": "ลบเมนูสำเร็จ"})
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถลบเมนูได้", 500)
 
 
 # --- Expenses ---
@@ -700,7 +835,7 @@ def get_expenses(current_user):
     if filter_err:
         return _error("VALIDATION_ERROR", filter_err, 400)
 
-    query = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+    query = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc())
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
 
     return jsonify({
@@ -783,9 +918,13 @@ def delete_expense(current_user, id):
     if not e or e.user_id != current_user.id:
         return _error("NOT_FOUND", "ไม่พบรายการ", 404)
 
-    db.session.delete(e)
-    db.session.commit()
-    return jsonify({"success": True, "message": "ลบรายการสำเร็จ"})
+    try:
+        db.session.delete(e)
+        db.session.commit()
+        return jsonify({"success": True, "message": "ลบรายการสำเร็จ"})
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถลบรายการได้", 500)
 
 
 @api_bp.route('/expenses/export', methods=['GET'])
@@ -800,7 +939,7 @@ def export_expenses(current_user):
     if filter_err:
         return _error("VALIDATION_ERROR", filter_err, 400)
 
-    expenses = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc()).all()
+    expenses = query.order_by(Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc()).all()
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -809,19 +948,21 @@ def export_expenses(current_user):
     for e in expenses:
         restaurant_name = e.menu.restaurant.name if e.menu and e.menu.restaurant else ''
         menu_name = e.menu.menu_name if e.menu else ''
+        category_label = CSV_CATEGORY_LABELS.get(normalize_category(e.category), 'อื่นๆ')
         writer.writerow([
             e.expense_date.strftime('%Y-%m-%d'),
-            _sanitize_csv_cell(normalize_category(e.category)),
+            _sanitize_csv_cell(category_label),
             _sanitize_csv_cell(restaurant_name),
             _sanitize_csv_cell(menu_name),
             e.price,
             _sanitize_csv_cell(e.note),
         ])
 
+    filename = f"expenses-{bangkok_today().isoformat()}.csv"
     return Response(
         output.getvalue().encode('utf-8-sig'),
         mimetype="text/csv",
-        headers={"Content-disposition": "attachment; filename=expenses.csv"}
+        headers={"Content-disposition": f"attachment; filename={filename}"}
     )
 
 
@@ -835,6 +976,8 @@ def create_expenses_batch(current_user):
     expenses_data = data.get('expenses')
     if not isinstance(expenses_data, list) or not expenses_data:
         return _error("VALIDATION_ERROR", "ไม่พบข้อมูลรายจ่าย", 400)
+    if len(expenses_data) > MAX_BATCH_SIZE:
+        return _error("VALIDATION_ERROR", f"บันทึกได้สูงสุด {MAX_BATCH_SIZE} รายการต่อครั้ง", 400)
 
     created_ids = []
     try:
@@ -877,7 +1020,7 @@ def get_budget(current_user):
             "daily_budget": current_user.daily_budget,
             "spent_today": float(spent_today),
             "remaining_today": float(daily_budget - spent_today),
-            "is_over_budget": float(spent_today) > daily_budget
+            "is_over_budget": bool(current_user.daily_budget and current_user.daily_budget > 0 and float(spent_today) > float(current_user.daily_budget))
         }
     })
 
@@ -892,13 +1035,17 @@ def update_budget(current_user):
     if 'daily_budget' not in data:
         return _error("VALIDATION_ERROR", "ข้อมูลไม่ถูกต้อง", 400)
 
-    daily_budget, err = _parse_float(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True)
+    daily_budget, err = _parse_float(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True, allow_none=True)
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
-    current_user.daily_budget = daily_budget
-    db.session.commit()
-    return jsonify({"success": True, "message": "อัปเดตงบประมาณสำเร็จ"})
+    try:
+        current_user.daily_budget = daily_budget
+        db.session.commit()
+        return jsonify({"success": True, "message": "อัปเดตงบประมาณสำเร็จ"})
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถอัปเดตงบประมาณได้", 500)
 
 
 # --- Analytics ---
@@ -916,7 +1063,8 @@ def get_analytics_summary(current_user):
 
     spent_month = db.session.query(db.func.sum(Expense.price)).filter(
         Expense.user_id == current_user.id,
-        Expense.expense_date >= this_month
+        Expense.expense_date >= this_month,
+        Expense.expense_date <= today
     ).scalar() or 0.0
 
     expense_count = Expense.query.filter_by(user_id=current_user.id).count()
@@ -1037,6 +1185,7 @@ def get_analytics_insights(current_user):
             Expense.user_id == current_user.id,
             Expense.expense_date >= start_date,
             Expense.expense_date <= end_date,
+            ~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES),
         )
         .group_by(Menu.id, Menu.menu_name, Restaurant.name)
         .order_by(db.desc('count'), db.desc('total'))
@@ -1057,6 +1206,7 @@ def get_analytics_insights(current_user):
             Expense.user_id == current_user.id,
             Expense.expense_date >= start_date,
             Expense.expense_date <= end_date,
+            ~Restaurant.name.in_(SYSTEM_RESTAURANT_NAMES),
         )
         .group_by(Restaurant.id, Restaurant.name)
         .order_by(db.desc('total'), db.desc('count'))
@@ -1064,14 +1214,19 @@ def get_analytics_insights(current_user):
         .all()
     )
 
-    cur_month_start = today.replace(day=1)
+    if request.args.get('year') is not None and request.args.get('month') is not None:
+        cur_month_start = start_date
+        cur_month_end = min(end_date, today) if start_date <= today <= end_date else end_date
+    else:
+        cur_month_start = today.replace(day=1)
+        cur_month_end = today
     prev_month_end = cur_month_start - datetime.timedelta(days=1)
     prev_month_start = prev_month_end.replace(day=1)
 
     current_month_total = db.session.query(db.func.sum(Expense.price)).filter(
         Expense.user_id == current_user.id,
         Expense.expense_date >= cur_month_start,
-        Expense.expense_date <= today,
+        Expense.expense_date <= cur_month_end,
     ).scalar() or 0.0
 
     previous_month_total = db.session.query(db.func.sum(Expense.price)).filter(
@@ -1107,7 +1262,12 @@ def get_analytics_insights(current_user):
 @api_bp.route('/orders', methods=['GET'])
 @token_required
 def get_orders(current_user):
-    orders = OnlineOrder.query.filter_by(user_id=current_user.id).order_by(OnlineOrder.order_date.desc()).all()
+    orders = (
+        OnlineOrder.query
+        .filter_by(user_id=current_user.id)
+        .order_by(OnlineOrder.order_date.desc(), OnlineOrder.id.desc())
+        .all()
+    )
     return jsonify({
         "success": True,
         "data": [{
@@ -1119,6 +1279,7 @@ def get_orders(current_user):
             "shipping_cost": o.shipping_cost,
             "status": o.status,
             "order_date": o.order_date.isoformat(),
+            "date": o.order_date.isoformat(),
             "tracking_number": o.tracking_number,
             "note": o.note,
             "expense_id": o.expense_id,
@@ -1133,11 +1294,21 @@ def create_order(current_user):
     if err_resp:
         return err_resp
 
-    platform = str(data.get('platform') or '').strip()
-    store_name = str(data.get('store_name') or '').strip()
-    item_name = str(data.get('item_name') or '').strip()
-    if not platform or not store_name or not item_name:
-        return _error("VALIDATION_ERROR", "กรุณากรอกแพลตฟอร์ม ชื่อร้าน และชื่อสินค้า", 400)
+    platform, err = _parse_text(data.get('platform'), "แพลตฟอร์ม", 50, required=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+    store_name, err = _parse_text(data.get('store_name'), "ชื่อร้าน", 100, required=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+    item_name, err = _parse_text(data.get('item_name'), "ชื่อสินค้า", 100, required=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+    tracking_number, err = _parse_text(data.get('tracking_number'), "เลขพัสดุ", 100, required=False)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+    note, err = _parse_text(data.get('note'), "หมายเหตุ", 200, required=False)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
 
     price, err = _parse_float(data.get('price'), "ราคา", allow_zero=True)
     if err:
@@ -1147,10 +1318,32 @@ def create_order(current_user):
     if err:
         return _error("VALIDATION_ERROR", err, 400)
 
-    if 'date' in data and data.get('date'):
-        order_date, err = _parse_date(data.get('date'), "วันที่สั่งซื้อ")
-        if err:
-            return _error("VALIDATION_ERROR", err, 400)
+    status, err = _parse_order_status(data.get('status'), allow_empty=True)
+    if err:
+        return _error("VALIDATION_ERROR", err, 400)
+
+    if 'date' in data and 'order_date' in data:
+        raw_date = data.get('date') if data.get('date') not in (None, '') else data.get('order_date')
+        if raw_date is None:
+            order_date = bangkok_today()
+        else:
+            order_date, err = _parse_date(raw_date, "วันที่สั่งซื้อ")
+            if err:
+                return _error("VALIDATION_ERROR", err, 400)
+    elif 'date' in data:
+        if data.get('date') is None:
+            order_date = bangkok_today()
+        else:
+            order_date, err = _parse_date(data.get('date'), "วันที่สั่งซื้อ")
+            if err:
+                return _error("VALIDATION_ERROR", err, 400)
+    elif 'order_date' in data:
+        if data.get('order_date') is None:
+            order_date = bangkok_today()
+        else:
+            order_date, err = _parse_date(data.get('order_date'), "วันที่สั่งซื้อ")
+            if err:
+                return _error("VALIDATION_ERROR", err, 400)
     else:
         order_date = bangkok_today()
 
@@ -1162,10 +1355,10 @@ def create_order(current_user):
             item_name=item_name,
             price=price,
             shipping_cost=shipping_cost,
-            status=_normalize_order_status(data.get('status')),
+            status=status,
             order_date=order_date,
-            tracking_number=data.get('tracking_number'),
-            note=data.get('note')
+            tracking_number=tracking_number,
+            note=note
         )
         db.session.add(order)
         db.session.flush()
@@ -1189,19 +1382,19 @@ def update_order(current_user, id):
         return err_resp
 
     if 'platform' in data:
-        platform = str(data['platform'] or '').strip()
-        if not platform:
-            return _error("VALIDATION_ERROR", "กรุณาระบุแพลตฟอร์ม", 400)
+        platform, err = _parse_text(data['platform'], "แพลตฟอร์ม", 50, required=True)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
         o.platform = platform
     if 'store_name' in data:
-        store_name = str(data['store_name'] or '').strip()
-        if not store_name:
-            return _error("VALIDATION_ERROR", "กรุณาระบุชื่อร้าน", 400)
+        store_name, err = _parse_text(data['store_name'], "ชื่อร้าน", 100, required=True)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
         o.store_name = store_name
     if 'item_name' in data:
-        item_name = str(data['item_name'] or '').strip()
-        if not item_name:
-            return _error("VALIDATION_ERROR", "กรุณาระบุชื่อสินค้า", 400)
+        item_name, err = _parse_text(data['item_name'], "ชื่อสินค้า", 100, required=True)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
         o.item_name = item_name
     if 'price' in data:
         price, err = _parse_float(data['price'], "ราคา", allow_zero=True)
@@ -1214,16 +1407,30 @@ def update_order(current_user, id):
             return _error("VALIDATION_ERROR", err, 400)
         o.shipping_cost = shipping_cost
     if 'status' in data:
-        o.status = _normalize_order_status(data['status'])
-    if 'date' in data:
-        order_date, err = _parse_date(data['date'], "วันที่สั่งซื้อ")
+        status, err = _parse_order_status(data['status'], allow_empty=False)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
+        o.status = status
+    if 'date' in data or 'order_date' in data:
+        raw_date = (
+            data.get('date')
+            if ('date' in data and (data.get('date') not in (None, '') or 'order_date' not in data))
+            else data.get('order_date')
+        )
+        order_date, err = _parse_date(raw_date, "วันที่สั่งซื้อ")
         if err:
             return _error("VALIDATION_ERROR", err, 400)
         o.order_date = order_date
     if 'tracking_number' in data:
-        o.tracking_number = data['tracking_number']
+        tracking_number, err = _parse_text(data['tracking_number'], "เลขพัสดุ", 100, required=False)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
+        o.tracking_number = tracking_number
     if 'note' in data:
-        o.note = data['note']
+        note, err = _parse_text(data['note'], "หมายเหตุ", 200, required=False)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
+        o.note = note
 
     try:
         _sync_order_expense(o)
@@ -1241,13 +1448,17 @@ def delete_order(current_user, id):
     if not o or o.user_id != current_user.id:
         return _error("NOT_FOUND", "ไม่พบรายการ", 404)
 
-    linked = db.session.get(Expense, o.expense_id) if o.expense_id else None
-    o.expense_id = None
-    if linked and linked.user_id == current_user.id:
-        db.session.delete(linked)
-    db.session.delete(o)
-    db.session.commit()
-    return jsonify({"success": True, "message": "ลบรายการสำเร็จ"})
+    try:
+        linked = db.session.get(Expense, o.expense_id) if o.expense_id else None
+        o.expense_id = None
+        if linked and linked.user_id == current_user.id:
+            db.session.delete(linked)
+        db.session.delete(o)
+        db.session.commit()
+        return jsonify({"success": True, "message": "ลบรายการสำเร็จ"})
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถลบคำสั่งซื้อได้", 500)
 
 
 # --- Monthly Budget ---
@@ -1319,6 +1530,14 @@ def update_monthly_budget(current_user):
                 return _error("VALIDATION_ERROR", err, 400)
             parsed_updates[key] = val
 
+    fixed_other_note = None
+    update_note = False
+    if 'fixed_other_note' in data:
+        fixed_other_note, err = _parse_text(data['fixed_other_note'], "หมายเหตุค่าใช้จ่ายอื่นๆ", 200, required=False)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
+        update_note = True
+
     mb = MonthlyBudget.query.filter_by(user_id=current_user.id, year=year, month=month).first()
     if not mb:
         mb = MonthlyBudget(user_id=current_user.id, year=year, month=month)
@@ -1326,8 +1545,8 @@ def update_monthly_budget(current_user):
 
     for key, val in parsed_updates.items():
         setattr(mb, key, val)
-    if 'fixed_other_note' in data:
-        mb.fixed_other_note = data['fixed_other_note']
+    if update_note:
+        mb.fixed_other_note = fixed_other_note
 
     try:
         db.session.commit()
@@ -1362,14 +1581,18 @@ def get_monthly_budget_summary(current_user):
         Expense.expense_date <= end_date
     ).scalar() or 0.0
 
+    net_after_fixed = round(float(mb.monthly_income) - float(mb.total_fixed), 2)
+    remaining_balance = round(net_after_fixed - float(spent), 2)
+
     return jsonify({
         "success": True,
         "data": {
             "total_income": mb.monthly_income,
             "total_fixed": mb.total_fixed,
             "remaining_for_variable": mb.remaining_for_variable,
+            "net_after_fixed": net_after_fixed,
             "total_spent_variable": float(spent),
-            "remaining_balance": mb.remaining_for_variable - float(spent)
+            "remaining_balance": remaining_balance,
         }
     })
 
@@ -1400,22 +1623,28 @@ def update_profile(current_user):
         return err_resp
 
     if 'email' in data:
-        email = str(data['email'] or '').strip().lower()
-        if not email:
-            return _error("VALIDATION_ERROR", "กรุณาระบุอีเมล", 400)
-        existing = User.query.filter(User.email == email, User.id != current_user.id).first()
+        email, err = _parse_text(data['email'], "อีเมล", 120, required=True)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
+        email = email.lower()
+        if not EMAIL_RE.match(email):
+            return _error("VALIDATION_ERROR", "รูปแบบอีเมลไม่ถูกต้อง", 400)
+        existing = User.query.filter(func.lower(User.email) == email, User.id != current_user.id).first()
         if existing:
             return _error("VALIDATION_ERROR", "อีเมลนี้มีในระบบแล้ว", 400)
         current_user.email = email
 
     if 'daily_budget' in data:
-        daily_budget, err = _parse_float(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True)
+        daily_budget, err = _parse_float(data['daily_budget'], "งบประมาณรายวัน", allow_zero=True, allow_none=True)
         if err:
             return _error("VALIDATION_ERROR", err, 400)
         current_user.daily_budget = daily_budget
 
     if 'wishlist_name' in data:
-        current_user.wishlist_name = data['wishlist_name']
+        wishlist_name, err = _parse_text(data['wishlist_name'], "ชื่อเป้าหมาย", 100, required=False)
+        if err:
+            return _error("VALIDATION_ERROR", err, 400)
+        current_user.wishlist_name = wishlist_name
 
     if 'wishlist_price' in data:
         wishlist_price, err = _parse_float(data['wishlist_price'], "ราคาเป้าหมาย", allow_zero=True, allow_none=True)
@@ -1424,7 +1653,9 @@ def update_profile(current_user):
         current_user.wishlist_price = wishlist_price
 
     if 'password' in data and data['password']:
-        new_password = str(data['password'])
+        if not isinstance(data['password'], str):
+            return _error("VALIDATION_ERROR", "รหัสผ่านต้องเป็นข้อความ", 400)
+        new_password = data['password']
         if len(new_password) < MIN_PASSWORD_LENGTH:
             return _error("VALIDATION_ERROR", f"รหัสผ่านต้องมีอย่างน้อย {MIN_PASSWORD_LENGTH} ตัวอักษร", 400)
         current_user.set_password(new_password)
@@ -1456,33 +1687,41 @@ def get_telegram_status(current_user):
 @api_bp.route('/profile/telegram-code', methods=['POST'])
 @token_required
 def create_telegram_link_code(current_user):
-    # Remove any old unused codes for this user so only the latest code is active
-    TelegramLinkCode.query.filter_by(user_id=current_user.id, used_at=None).delete()
+    try:
+        # Remove any old unused codes for this user so only the latest code is active
+        TelegramLinkCode.query.filter_by(user_id=current_user.id, used_at=None).delete()
 
-    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-    code = ''.join(secrets.choice(alphabet) for _ in range(6))
-    while TelegramLinkCode.query.filter_by(code=code).first():
+        alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
         code = ''.join(secrets.choice(alphabet) for _ in range(6))
+        while TelegramLinkCode.query.filter_by(code=code).first():
+            code = ''.join(secrets.choice(alphabet) for _ in range(6))
 
-    expires_at = utc_now() + datetime.timedelta(minutes=10)
-    entry = TelegramLinkCode(user_id=current_user.id, code=code, expires_at=expires_at)
-    db.session.add(entry)
-    db.session.commit()
+        expires_at = utc_now() + datetime.timedelta(minutes=10)
+        entry = TelegramLinkCode(user_id=current_user.id, code=code, expires_at=expires_at)
+        db.session.add(entry)
+        db.session.commit()
 
-    return jsonify({
-        "success": True,
-        "data": {
-            "code": code,
-            "expires_at": expires_at.isoformat(),
-        }
-    }), 201
+        return jsonify({
+            "success": True,
+            "data": {
+                "code": code,
+                "expires_at": expires_at.isoformat(),
+            }
+        }), 201
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถสร้างรหัสเชื่อมต่อ Telegram ได้", 500)
 
 
 @api_bp.route('/profile/telegram-link', methods=['DELETE'])
 @token_required
 def unlink_telegram(current_user):
-    link = TelegramLink.query.filter_by(user_id=current_user.id).first()
-    if link:
-        db.session.delete(link)
-        db.session.commit()
-    return jsonify({"success": True, "message": "ยกเลิกการเชื่อมต่อ Telegram แล้ว"})
+    try:
+        link = TelegramLink.query.filter_by(user_id=current_user.id).first()
+        if link:
+            db.session.delete(link)
+            db.session.commit()
+        return jsonify({"success": True, "message": "ยกเลิกการเชื่อมต่อ Telegram แล้ว"})
+    except Exception:
+        db.session.rollback()
+        return _error("INTERNAL_ERROR", "ไม่สามารถยกเลิกการเชื่อมต่อ Telegram ได้", 500)

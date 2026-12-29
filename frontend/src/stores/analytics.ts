@@ -18,37 +18,65 @@ export const useAnalyticsStore = defineStore('analytics', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
+  let summarySeq = 0
+  let trendSeq = 0
+  let categoriesSeq = 0
+  let calendarSeq = 0
+  let insightsSeq = 0
+  let fetchAllSeq = 0
+
   async function fetchSummary() {
+    const seq = ++summarySeq
     const res = await analyticsApi.getSummary()
-    summary.value = res.data.data ?? null
-    return summary.value
+    const data = res.data.data ?? null
+    if (seq === summarySeq) {
+      summary.value = data
+    }
+    return data
   }
 
   async function fetchTrend(params?: AnalyticsRangeParams) {
+    const seq = ++trendSeq
     const res = await analyticsApi.getTrend(params)
-    trend.value = res.data.data ?? null
-    return trend.value
+    const data = res.data.data ?? null
+    if (seq === trendSeq) {
+      trend.value = data
+    }
+    return data
   }
 
   async function fetchCategories(params?: AnalyticsRangeParams) {
+    const seq = ++categoriesSeq
     const res = await analyticsApi.getCategories(params)
-    categories.value = res.data.data ?? []
-    return categories.value
+    const data = res.data.data ?? []
+    if (seq === categoriesSeq) {
+      categories.value = data
+    }
+    return data
   }
 
   async function fetchCalendar(params?: AnalyticsRangeParams) {
+    const seq = ++calendarSeq
     const res = await analyticsApi.getCalendar(params)
-    calendar.value = res.data.data ?? []
-    return calendar.value
+    const data = res.data.data ?? []
+    if (seq === calendarSeq) {
+      calendar.value = data
+    }
+    return data
   }
 
   async function fetchInsights(params?: AnalyticsRangeParams) {
+    const seq = ++insightsSeq
     const res = await analyticsApi.getInsights(params)
-    insights.value = res.data.data ?? null
-    return insights.value
+    const data = res.data.data ?? null
+    if (seq === insightsSeq) {
+      insights.value = data
+    }
+    return data
   }
 
   async function fetchAll(params?: AnalyticsRangeParams) {
+    const seq = ++fetchAllSeq
     loading.value = true
     error.value = null
     try {
@@ -60,11 +88,31 @@ export const useAnalyticsStore = defineStore('analytics', () => {
         fetchInsights(params),
       ])
     } catch (err: any) {
-      error.value = err.response?.data?.error?.message || 'โหลดข้อมูลวิเคราะห์ไม่สำเร็จ'
+      if (seq === fetchAllSeq) {
+        error.value = err.response?.data?.error?.message || 'โหลดข้อมูลวิเคราะห์ไม่สำเร็จ'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (seq === fetchAllSeq) {
+        loading.value = false
+      }
     }
+  }
+
+  function resetState() {
+    summarySeq++
+    trendSeq++
+    categoriesSeq++
+    calendarSeq++
+    insightsSeq++
+    fetchAllSeq++
+    summary.value = null
+    trend.value = null
+    categories.value = []
+    calendar.value = []
+    insights.value = null
+    loading.value = false
+    error.value = null
   }
 
   return {
@@ -81,5 +129,6 @@ export const useAnalyticsStore = defineStore('analytics', () => {
     fetchCalendar,
     fetchInsights,
     fetchAll,
+    resetState,
   }
 })

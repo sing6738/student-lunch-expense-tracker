@@ -11,7 +11,7 @@ const expensesStore = useExpensesStore()
 const router = useRouter()
 const route = useRoute()
 
-const isOnline = ref(navigator.onLine)
+const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
 const showMoreMenu = ref(false)
 const moreMenuRef = ref<HTMLElement | null>(null)
 
@@ -22,9 +22,6 @@ const isMoreRouteActive = computed(() =>
 
 function updateOnlineStatus() {
   isOnline.value = navigator.onLine
-  if (isOnline.value) {
-    expensesStore.syncQueue()
-  }
 }
 
 function handleDocumentClick(event: MouseEvent) {
@@ -63,14 +60,19 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleKeydown)
 })
 
-function logout() {
+async function logout() {
   showMoreMenu.value = false
-  authStore.logout()
-  router.push('/login')
+  await authStore.logout()
+  await router.push('/login')
 }
 
-function handleSync() {
-  expensesStore.syncQueue()
+async function handleSync() {
+  if (expensesStore.isSyncing) return
+  try {
+    await expensesStore.syncQueue()
+  } catch {
+    // Queue errors are retained for retry in the store
+  }
 }
 </script>
 
@@ -94,18 +96,24 @@ function handleSync() {
           class="status-badge status-badge--offline"
           title="ออฟไลน์อยู่ ข้อมูลจะบันทึกในเครื่อง"
         >
-          <span class="offline-dot"></span>
+          <span class="offline-dot" aria-hidden="true"></span>
           <span>ออฟไลน์</span>
         </div>
         <button
           v-else-if="expensesStore.offlineQueueCount > 0"
           type="button"
           class="status-badge status-badge--sync"
+          :disabled="expensesStore.isSyncing"
+          :aria-busy="expensesStore.isSyncing"
           @click="handleSync"
           title="แตะเพื่อซิงค์ข้อมูล"
         >
-          <i class="pi pi-sync pi-spin"></i>
-          <span>รอซิงค์ ({{ expensesStore.offlineQueueCount }})</span>
+          <i
+            class="pi pi-sync"
+            :class="{ 'pi-spin': expensesStore.isSyncing }"
+            aria-hidden="true"
+          ></i>
+          <span>{{ expensesStore.isSyncing ? 'กำลังซิงค์...' : `รอซิงค์ (${expensesStore.offlineQueueCount})` }}</span>
         </button>
 
         <!-- Desktop Navigation -->
@@ -135,43 +143,43 @@ function handleSync() {
               :class="{ 'is-active': isMoreRouteActive || showMoreMenu }"
               @click.stop="showMoreMenu = !showMoreMenu"
               :aria-expanded="showMoreMenu"
-              aria-haspopup="true"
+              aria-haspopup="menu"
               aria-label="เมนูเพิ่มเติม"
             >
               <span>เมนูอื่น</span>
-              <i class="pi pi-angle-down" :class="{ 'rotate-180': showMoreMenu }"></i>
+              <i class="pi pi-angle-down" :class="{ 'rotate-180': showMoreMenu }" aria-hidden="true"></i>
             </button>
 
             <!-- Dropdown popover -->
             <Transition name="dropdown-pop">
               <div v-if="showMoreMenu" class="dropdown-menu" role="menu">
                 <div v-if="authStore.user?.username" class="dropdown-user">
-                  <i class="pi pi-user"></i>
+                  <i class="pi pi-user" aria-hidden="true"></i>
                   <span>{{ authStore.user.username }}</span>
                 </div>
-                <router-link to="/budget" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
-                  <i class="pi pi-wallet"></i>
+                <router-link to="/budget" active-class="is-active" class="dropdown-item" role="menuitem" @click="showMoreMenu = false">
+                  <i class="pi pi-wallet" aria-hidden="true"></i>
                   <span>ตั้งงบรายวัน</span>
                 </router-link>
-                <router-link to="/monthly-budget" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
-                  <i class="pi pi-calendar"></i>
+                <router-link to="/monthly-budget" active-class="is-active" class="dropdown-item" role="menuitem" @click="showMoreMenu = false">
+                  <i class="pi pi-calendar" aria-hidden="true"></i>
                   <span>งบประมาณรายเดือน</span>
                 </router-link>
-                <router-link to="/manage-menus" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
-                  <i class="pi pi-list"></i>
+                <router-link to="/manage-menus" active-class="is-active" class="dropdown-item" role="menuitem" @click="showMoreMenu = false">
+                  <i class="pi pi-list" aria-hidden="true"></i>
                   <span>จัดการร้านและเมนู</span>
                 </router-link>
-                <router-link to="/orders" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
-                  <i class="pi pi-shopping-bag"></i>
+                <router-link to="/orders" active-class="is-active" class="dropdown-item" role="menuitem" @click="showMoreMenu = false">
+                  <i class="pi pi-shopping-bag" aria-hidden="true"></i>
                   <span>สั่งอาหารออนไลน์</span>
                 </router-link>
-                <router-link to="/profile" active-class="is-active" class="dropdown-item" @click="showMoreMenu = false">
-                  <i class="pi pi-id-card"></i>
+                <router-link to="/profile" active-class="is-active" class="dropdown-item" role="menuitem" @click="showMoreMenu = false">
+                  <i class="pi pi-id-card" aria-hidden="true"></i>
                   <span>โปรไฟล์นักเรียน</span>
                 </router-link>
                 <div class="dropdown-divider"></div>
-                <button type="button" class="dropdown-item text-danger" @click="logout">
-                  <i class="pi pi-sign-out"></i>
+                <button type="button" class="dropdown-item text-danger" role="menuitem" @click="logout">
+                  <i class="pi pi-sign-out" aria-hidden="true"></i>
                   <span>ออกจากระบบ</span>
                 </button>
               </div>
@@ -186,14 +194,21 @@ function handleSync() {
             class="mobile-more-btn"
             @click.stop="showMoreMenu = !showMoreMenu"
             :aria-expanded="showMoreMenu"
+            aria-haspopup="dialog"
             aria-label="เมนูทั้งหมด"
           >
-            <i class="pi pi-bars"></i>
+            <i class="pi pi-bars" aria-hidden="true"></i>
           </button>
 
           <Transition name="sheet-slide">
             <div v-if="showMoreMenu" class="mobile-dropdown-sheet" @click="showMoreMenu = false">
-              <div class="mobile-sheet-content sheet-panel" @click.stop>
+              <div
+                class="mobile-sheet-content sheet-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-label="เมนูเพิ่มเติม"
+                @click.stop
+              >
                 <div class="sheet-handle" aria-hidden="true"></div>
                 <div class="sheet-header">
                   <div>
@@ -208,33 +223,33 @@ function handleSync() {
                     @click="showMoreMenu = false"
                     aria-label="ปิดเมนู"
                   >
-                    <i class="pi pi-times"></i>
+                    <i class="pi pi-times" aria-hidden="true"></i>
                   </button>
                 </div>
                 <div class="sheet-links">
                   <router-link to="/budget" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
-                    <i class="pi pi-wallet"></i>
+                    <i class="pi pi-wallet" aria-hidden="true"></i>
                     <span>ตั้งค่างบประมาณรายวัน</span>
                   </router-link>
                   <router-link to="/monthly-budget" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
-                    <i class="pi pi-calendar"></i>
+                    <i class="pi pi-calendar" aria-hidden="true"></i>
                     <span>งบประมาณรายเดือน</span>
                   </router-link>
                   <router-link to="/manage-menus" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
-                    <i class="pi pi-list"></i>
+                    <i class="pi pi-list" aria-hidden="true"></i>
                     <span>จัดการร้านและเมนูอาหาร</span>
                   </router-link>
                   <router-link to="/orders" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
-                    <i class="pi pi-shopping-bag"></i>
+                    <i class="pi pi-shopping-bag" aria-hidden="true"></i>
                     <span>รายการสั่งซื้อออนไลน์</span>
                   </router-link>
                   <router-link to="/profile" active-class="is-active" class="sheet-link" @click="showMoreMenu = false">
-                    <i class="pi pi-id-card"></i>
+                    <i class="pi pi-id-card" aria-hidden="true"></i>
                     <span>โปรไฟล์และข้อมูลส่วนตัว</span>
                   </router-link>
                   <div class="sheet-divider"></div>
                   <button type="button" class="sheet-link sheet-danger" @click="logout">
-                    <i class="pi pi-sign-out"></i>
+                    <i class="pi pi-sign-out" aria-hidden="true"></i>
                     <span>ออกจากระบบ</span>
                   </button>
                 </div>
@@ -342,8 +357,8 @@ function handleSync() {
 }
 
 .status-badge--offline {
-  background-color: rgba(220, 38, 38, 0.22);
-  border: 1px solid rgba(254, 202, 202, 0.4);
+  background-color: rgba(200, 50, 43, 0.28);
+  border: 1px solid rgba(254, 202, 202, 0.42);
   color: #fee2e2;
 }
 
@@ -355,10 +370,20 @@ function handleSync() {
 }
 
 .status-badge--sync {
-  background-color: rgba(229, 169, 60, 0.24);
+  background-color: rgba(194, 132, 36, 0.28);
   border: 1px solid rgba(254, 243, 199, 0.45);
   color: #fef3c7;
   cursor: pointer;
+  transition: background-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.status-badge--sync:hover:not(:disabled) {
+  background-color: rgba(194, 132, 36, 0.38);
+}
+
+.status-badge--sync:disabled {
+  opacity: 0.82;
+  cursor: wait;
 }
 
 .desktop-nav {
@@ -400,17 +425,6 @@ function handleSync() {
   color: #ffffff;
   background-color: rgba(255, 255, 255, 0.2);
   font-weight: 600;
-}
-
-.highlight-nav {
-  color: var(--mango-accent);
-  font-weight: 600;
-}
-
-.highlight-nav:hover,
-.highlight-nav.is-active {
-  color: #fde68a;
-  background-color: rgba(229, 169, 60, 0.18);
 }
 
 .more-menu-wrapper {
@@ -528,18 +542,19 @@ function handleSync() {
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #ffffff;
   font-size: 1.15rem;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   border-radius: var(--border-radius-sm);
-  transition: background-color var(--transition-fast);
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
 }
 
 .mobile-more-btn:active {
   background: rgba(255, 255, 255, 0.22);
+  transform: scale(0.95);
 }
 
 .mobile-dropdown-sheet {
@@ -593,14 +608,20 @@ function handleSync() {
   background: var(--surface-subtle);
   border: none;
   border-radius: 50%;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 0.9rem;
   color: var(--text-muted);
+  transition: background-color var(--transition-fast), transform var(--duration-instant) var(--ease-out-quart);
+}
+
+.sheet-close-btn:active {
+  background: var(--surface-hover);
+  transform: scale(0.94);
 }
 
 .sheet-links {
@@ -665,34 +686,17 @@ function handleSync() {
 }
 
 /* Transitions */
-.dropdown-pop-enter-active,
+.dropdown-pop-enter-active {
+  transition: opacity 180ms var(--ease-out-quart), transform 200ms var(--ease-out-expo);
+}
+
 .dropdown-pop-leave-active {
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: opacity 130ms var(--ease-in-out), transform 130ms var(--ease-in-out);
 }
 
 .dropdown-pop-enter-from,
 .dropdown-pop-leave-to {
   opacity: 0;
-  transform: translateY(-6px) scale(0.98);
-}
-
-.sheet-fade-enter-active,
-.sheet-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.sheet-fade-enter-active .mobile-sheet-content,
-.sheet-fade-leave-active .mobile-sheet-content {
-  transition: transform 0.24s var(--ease-out);
-}
-
-.sheet-fade-enter-from,
-.sheet-fade-leave-to {
-  opacity: 0;
-}
-
-.sheet-fade-enter-from .mobile-sheet-content,
-.sheet-fade-leave-to .mobile-sheet-content {
-  transform: translateY(100%);
+  transform: translate3d(0, -6px, 0) scale(0.97);
 }
 </style>
